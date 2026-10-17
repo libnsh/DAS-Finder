@@ -16,8 +16,10 @@ def _append_note(old,new):
     return new if not old else f"{old} | {new}"
 
 def reset_result_fields(r):
-    for name in ('retrieval_source','retrieval_url','das_heading','das_text','undetermined_reason','openly_available','available_on_request','not_publicly_available','contained_in_article_or_supplement','contained_in_supplement','code_available','other_access','supplementary_material_available','supplementary_material_links','supplementary_material_labels','last_error','assessed_at','detector_version'):
+    for name in ('retrieval_source','retrieval_url','das_heading','das_text','undetermined_reason','openly_available','available_on_request','not_publicly_available','contained_in_article_or_supplement','contained_in_supplement','code_available','other_access','supplementary_material_available','supplementary_material_links','supplementary_material_labels','last_error','assessed_at','detector_version','pre_llm_das_status','pre_llm_das_text','llm_model','llm_reason','llm_recommended_status','llm_evidence','llm_confidence','llm_error'):
         setattr(r,name,None)
+    r.llm_used=False
+    r.final_decision_method="deterministic"
     return r
 
 def map_retrieval_status(x):
@@ -37,6 +39,16 @@ def map_das_status(x):
     return DAS_UNDETERMINED
 
 def apply_engine_result(r,x,detector_version):
+    r.pre_llm_das_status=None
+    r.pre_llm_das_text=None
+    r.llm_used=False
+    r.llm_model=None
+    r.llm_reason=None
+    r.llm_recommended_status=None
+    r.llm_evidence=None
+    r.llm_confidence=None
+    r.llm_error=None
+    r.final_decision_method="deterministic"
     r.retrieval_status=map_retrieval_status(x)
     r.retrieval_source=_clean(getattr(x,'fulltext_source',None))
     r.retrieval_url=_clean(getattr(x,'retrieval_url',None))

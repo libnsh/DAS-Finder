@@ -159,7 +159,7 @@ def load_queue(queue_csv: str | Path) -> list[AssessmentQueueRecord]:
         reader = csv.DictReader(handle)
         if reader.fieldnames is None:
             raise ValueError(f"Assessment queue has no header: {queue_csv}")
-        legacy_optional_fields = {'undetermined_reason'}
+        legacy_optional_fields = {'undetermined_reason', 'pre_llm_das_status', 'pre_llm_das_text', 'llm_used', 'llm_model', 'llm_reason', 'llm_recommended_status', 'llm_evidence', 'llm_confidence', 'llm_error', 'final_decision_method'}
         missing = (set(QUEUE_FIELDNAMES) - legacy_optional_fields) - set(reader.fieldnames)
         if missing:
             raise ValueError("Assessment queue is missing fields: " + ", ".join(sorted(missing)))
@@ -184,6 +184,16 @@ def load_queue(queue_csv: str | Path) -> list[AssessmentQueueRecord]:
                 undetermined_reason=_clean_optional(row.get("undetermined_reason")),
                 das_heading=_clean_optional(row["das_heading"]),
                 das_text=_clean_optional(row["das_text"]),
+                pre_llm_das_status=_clean_optional(row.get("pre_llm_das_status")),
+                pre_llm_das_text=_clean_optional(row.get("pre_llm_das_text")),
+                llm_used=_parse_optional_bool(row.get("llm_used")) or False,
+                llm_model=_clean_optional(row.get("llm_model")),
+                llm_reason=_clean_optional(row.get("llm_reason")),
+                llm_recommended_status=_clean_optional(row.get("llm_recommended_status")),
+                llm_evidence=_clean_optional(row.get("llm_evidence")),
+                llm_confidence=_clean_optional(row.get("llm_confidence")),
+                llm_error=_clean_optional(row.get("llm_error")),
+                final_decision_method=_clean_optional(row.get("final_decision_method")) or "deterministic",
                 openly_available=_parse_optional_bool(row["openly_available"]),
                 available_on_request=_parse_optional_bool(row["available_on_request"]),
                 not_publicly_available=_parse_optional_bool(row["not_publicly_available"]),

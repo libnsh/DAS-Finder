@@ -1,7 +1,9 @@
 """Data model for the DAS Finder v5 assessment queue."""
 from dataclasses import asdict, dataclass
 from typing import Optional
+
 from assessment.status import NOT_ASSESSED, NOT_ATTEMPTED, DAS_NOT_ASSESSED
+
 
 @dataclass
 class AssessmentQueueRecord:
@@ -15,14 +17,17 @@ class AssessmentQueueRecord:
     publisher: Optional[str] = None
     landing_page_url: Optional[str] = None
     pdf_url: Optional[str] = None
+
     assessment_status: str = NOT_ASSESSED
     retrieval_status: str = NOT_ATTEMPTED
     retrieval_source: Optional[str] = None
     retrieval_url: Optional[str] = None
+
     das_status: str = DAS_NOT_ASSESSED
     undetermined_reason: Optional[str] = None
     das_heading: Optional[str] = None
     das_text: Optional[str] = None
+
     openly_available: Optional[bool] = None
     available_on_request: Optional[bool] = None
     not_publicly_available: Optional[bool] = None
@@ -30,9 +35,29 @@ class AssessmentQueueRecord:
     contained_in_supplement: Optional[bool] = None
     code_available: Optional[bool] = None
     other_access: Optional[bool] = None
+
     supplementary_material_available: Optional[bool] = None
     supplementary_material_links: Optional[str] = None
     supplementary_material_labels: Optional[str] = None
+
+    # Immutable snapshot of the deterministic result before any LLM review.
+    pre_llm_das_status: Optional[str] = None
+    pre_llm_das_text: Optional[str] = None
+
+    # Advisory local-LLM audit trail. These fields do not themselves change
+    # the authoritative DAS result.
+    llm_used: bool = False
+    llm_model: Optional[str] = None
+    llm_reason: Optional[str] = None
+    llm_recommended_status: Optional[str] = None
+    llm_evidence: Optional[str] = None
+    llm_confidence: Optional[str] = None
+    llm_error: Optional[str] = None
+
+    # Initially "deterministic". A later reconciliation layer may set a more
+    # specific controlled value such as "deterministic_plus_llm_review".
+    final_decision_method: str = "deterministic"
+
     assessment_attempts: int = 0
     last_error: Optional[str] = None
     assessed_at: Optional[str] = None
