@@ -1,0 +1,84 @@
+"""Adapter between the existing DAS Finder engine and the v5 assessment queue."""
+from __future__ import annotations
+from datetime import datetime, timezone
+from typing import Callable, Optional
+from assessment.models import AssessmentQueueRecord
+from assessment.status import ASSESSED, ASSESSMENT_FAILED, IN_PROGRESS, RETRIEVED, RETRIEVAL_FAILED, NO_RETRIEVABLE_SOURCE, FULL_STATEMENT_FOUND, POSSIBLE_STATEMENT, NO_STATEMENT_FOUND, DAS_UNDETERMINED
+
+ADAPTER_VERSION = "5.0-alpha"
+def _now(): return datetime.now(timezone.utc).isoformat()
+def _clean(v):
+    if v is None:return None
+    v=str(v).strip();return v if v else None
+def _append_note(old,new):
+    new=_clean(new);old=_clean(old)
+    if not new:return old
+    return new if not old else f"{old} | {new}"
+
+def reset_result_fields(r):
+    for name in ('retrieval_source','retrieval_url','das_heading','das_text','undetermined_reason','openly_available','available_on_request','not_publicly_available','contained_in_article_or_supplement','contained_in_supplement','code_available','other_access','supplementary_material_available','supplementary_material_links','supplementary_material_labels','last_error','assessed_at','detector_version'):
+        setattr(r,name,None)
+    return r
+
+def map_retrieval_status(x):
+    p=_clean(getattr(x,'processing_status',None)) or ''
+    if bool(getattr(x,'fulltext_available',False)):return RETRIEVED
+    if p=='FULL_TEXT_UNAVAILABLE':return NO_RETRIEVABLE_SOURCE
+    return RETRIEVAL_FAILED
+
+def map_das_status(x):
+    s=_clean(getattr(x,'statement_status',None)) or ''
+    p=_clean(getattr(x,'processing_status',None)) or ''
+    if s==FULL_STATEMENT_FOUND:return FULL_STATEMENT_FOUND
+    if s==POSSIBLE_STATEMENT:return POSSIBLE_STATEMENT
+    if s==NO_STATEMENT_FOUND:return NO_STATEMENT_FOUND
+    if s in {'VOR_NOT_VERIFIED','NOT_ASSESSED_RETRIEVAL_FAILED'}:return DAS_UNDETERMINED
+    if p!='COMPLETE':return DAS_UNDETERMINED
+    return DAS_UNDETERMINED
+
+def apply_engine_result(r,x,detector_version):
+    r.retrieval_status=map_retrieval_status(x)
+    r.retrieval_source=_clean(getattr(x,'fulltext_source',None))
+    r.retrieval_url=_clean(getattr(x,'retrieval_url',None))
+    r.das_status=map_das_status(x)
+    statement_status=_clean(getattr(x,'statement_status',None)) or ''
+    processing_status=_clean(getattr(x,'processing_status',None)) or ''
+    if r.das_status == DAS_UNDETERMINED:
+        if statement_status == 'VOR_NOT_VERIFIED':
+            r.undetermined_reason = 'VOR_NOT_VERIFIED'
+        elif r.retrieval_status == RETRIEVAL_FAILED:
+            r.undetermined_reason = 'RETRIEVAL_FAILED'
+        elif r.retrieval_status == NO_RETRIEVABLE_SOURCE:
+            r.undetermined_reason = 'NO_RETRIEVABLE_SOURCE'
+        elif processing_status != 'COMPLETE':
+            r.undetermined_reason = 'OTHER_INCOMPLETE_PROCESSING'
+        else:
+            r.undetermined_reason = 'OTHER_INSUFFICIENT_EVIDENCE'
+    else:
+        r.undetermined_reason = None
+    r.das_heading=_clean(getattr(x,'statement_heading',None))
+    r.das_text=_clean(getattr(x,'statement_text',None))
+    r.supplementary_material_available=bool(getattr(x,'supplementary_material_available',False))
+    r.supplementary_material_links=_clean(getattr(x,'supplementary_material_links',None))
+    r.supplementary_material_labels=_clean(getattr(x,'supplementary_material_labels',None))
+    found=bool(getattr(x,'statement_found',False))
+    if found:
+        r.openly_available=bool(getattr(x,'openly_available',False));r.available_on_request=bool(getattr(x,'available_on_request',False));r.not_publicly_available=bool(getattr(x,'not_publicly_available',False))
+        a=bool(getattr(x,'contained_in_article',False));s=bool(getattr(x,'contained_in_supplement',False));r.contained_in_supplement=s;r.contained_in_article_or_supplement=a or s
+        r.code_available=bool(getattr(x,'code_available',False));r.other_access=bool(getattr(x,'other_access',False))
+    else:
+        r.openly_available=r.available_on_request=r.not_publicly_available=None
+        r.contained_in_article_or_supplement=r.contained_in_supplement=None
+        r.code_available=r.other_access=None
+    r.assessment_status=ASSESSED;r.assessed_at=_now();r.detector_version=detector_version;r.notes=_append_note(r.notes,getattr(x,'notes',None));return r
+
+def apply_exception(r,exc,detector_version):
+    r.assessment_status=ASSESSMENT_FAILED;r.retrieval_status=RETRIEVAL_FAILED;r.das_status=DAS_UNDETERMINED;r.undetermined_reason='RETRIEVAL_FAILED';r.last_error=f"{type(exc).__name__}: {exc}";r.assessed_at=_now();r.detector_version=detector_version;return r
+
+def assess_record(r,process_one,*,key='',email='',force=False,progress=None,detector_version='v4-engine'):
+    r.assessment_attempts+=1;r.assessment_status=IN_PROGRESS;r.last_error=None
+    if force:reset_result_fields(r);r.assessment_status=IN_PROGRESS
+    if not r.doi:
+        r.assessment_status=ASSESSED;r.retrieval_status=NO_RETRIEVABLE_SOURCE;r.das_status=DAS_UNDETERMINED;r.undetermined_reason='NO_RETRIEVABLE_SOURCE';r.notes=_append_note(r.notes,'No DOI is present in the frozen OpenAlex corpus; the DOI-based DAS engine was not invoked.');r.assessed_at=_now();r.detector_version=detector_version;return r
+    try:return apply_engine_result(r,process_one(r.doi,key=key,force=force,progress=progress,email=email),detector_version)
+    except Exception as exc:return apply_exception(r,exc,detector_version)

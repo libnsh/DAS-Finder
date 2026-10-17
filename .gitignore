@@ -1,0 +1,76 @@
+# ==========================================
+# DAS Finder - Git exclusions
+# ==========================================
+
+# Python virtual environments
+.venv/
+venv/
+
+# Python generated files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# DAS Finder runtime caches
+cache_v5/
+cache_v323/
+cache_v4/
+
+# API credentials / local secrets
+.env
+*.env
+.streamlit/secrets.toml
+
+# Operational assessment queues
+data/*_assessment_queue.csv
+data/*_registration_queue.csv
+
+# Generated annual OpenAlex data
+data/*_openalex.json
+data/*_corpus.csv
+
+# Keep small provenance manifests in Git
+# data/*_manifest.json
+
+# Temporary/runtime files
+*.tmp
+*.log
+
+# Local diagnostic/runtime output
+*_diagnostics.json
+
+# Local models / model runtime data
+models/
+ollama/
+
+# Local databases / persistent stores
+*.db
+*.sqlite
+*.sqlite3
+
+# Generated archives
+*.zip
+
+# Editor settings
+.vscode/
+.idea/
+
+# Operational queue copies outside data/
+*_assessment_queue.csv
+*_registration_queue.csv
+
+# Windows / macOS generated files
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Legacy/runtime caches
+cache/
+
+# Operational queue copies outside data/
+*_assessment_queue.csv
+*_registration_queue.csv
+
+# Backup / temporary Office files
+*.bak
+~$*

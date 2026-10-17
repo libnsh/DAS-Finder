@@ -1,0 +1,22 @@
+{
+  "corpus_id": "leeds_2022",
+  "institution": "University of Leeds",
+  "openalex_institution_id": "I130828816",
+  "publication_year": 2022,
+  "work_type": "article",
+  "query_url": "https://api.openalex.org/works?filter=institutions.id%3AI130828816%2Cpublication_year%3A2022%2Ctype%3Aarticle&per_page=100&cursor=%2A",
+  "retrieved_at": "2026-10-14T14:18:01.084822+00:00",
+  "openalex_count": 5236,
+  "retrieved_count": 5236,
+  "unique_count": 5236,
+  "complete": true,
+  "api_usage": {
+    "requests": 53,
+    "successful_requests": 53,
+    "failed_requests": 0,
+    "retries": 0,
+    "records_received": 5236,
+    "reported_cost_usd": 0.005300000000000001
+  },
+  "das_finder_version": "5.0-alpha"
+}
