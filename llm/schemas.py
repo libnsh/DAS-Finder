@@ -30,8 +30,9 @@ class DASReview(BaseModel):
         default="",
         max_length=4000,
         description=(
-            "Exact supporting quotation copied from the supplied article "
-            "passage. Required for a positive DAS determination."
+            "Exact quotation copied from the supplied article passage "
+            "that supports the review decision. Required for a positive "
+            "DAS determination and permitted for negative decisions."
         ),
     )
 
@@ -86,17 +87,11 @@ class DASReview(BaseModel):
             )
 
         if (
-            self.recommended_status == "NO_STATEMENT_FOUND"
-            and self.evidence_text
+            self.recommended_status == "UNDETERMINED"
+            and self.confidence == "HIGH"
         ):
             raise ValueError(
-                "NO_STATEMENT_FOUND must not include positive evidence_text."
+                "UNDETERMINED cannot be returned with HIGH confidence."
             )
-
-        if self.recommended_status == "UNDETERMINED":
-            if self.confidence == "HIGH":
-                raise ValueError(
-                    "UNDETERMINED cannot be returned with HIGH confidence."
-                )
 
         return self
