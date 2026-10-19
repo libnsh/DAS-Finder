@@ -52,10 +52,31 @@ def _find_test_options(queue):
     return [r for r in queue if r.doi]
 
 
-def render_assessment(year: int, email: str = "", key: str = ""):
-    queue_path = Path("data") / f"leeds_{year}_assessment_queue.csv"
+def render_assessment(
+    year: int,
+    email: str = "",
+    key: str = "",
+    queue_path: str | Path | None = None,
+    population_label: str | None = None,
+):
+    queue_path = (
+        Path(queue_path)
+        if queue_path is not None
+        else Path("data") / f"leeds_{year}_assessment_queue.csv"
+    )
     st.header("DAS assessment")
+    active_label = population_label or f"Annual Leeds corpus {year}"
+    st.info(
+        f"Active assessment population: {active_label}\n\n"
+        f"Queue: {queue_path}"
+    )
+    if queue_path.name.startswith("bespoke_"):
+        st.caption(
+            "This is a separate bespoke queue. Results are not written "
+            "to the annual Leeds assessment queue."
+        )
     key = (key or "").strip()
+    queue_widget_key = queue_path.stem
 
     st.subheader("OpenAlex diagnostics")
     diagnostics = get_all_diagnostics()
@@ -131,7 +152,7 @@ def render_assessment(year: int, email: str = "", key: str = ""):
         with st.spinner("Assessing selected article..."):updated=run_one(queue_path,process_one,openalex_id=rec.openalex_id,email=email,key=key,force=force_one,progress=lambda m:one_progress.code(m),detector_version="v5-alpha-dashboard")
         st.success("Article assessment saved to queue.");st.json(updated.to_dict())
 
-    st.subheader("Retrieval retries");st.caption("Retries only RETRIEVAL_FAILED records; successful and NOT_ASSESSED records are left untouched.");st.metric("Retrieval failures awaiting retry",retrieval_failed_count);retry_box=st.empty();r1,r2,r3=st.columns(3);retry5=r1.button("Retry next 5",disabled=retrieval_failed_count==0,key="retry5");retry10=r2.button("Retry next 10",disabled=retrieval_failed_count==0,key="retry10");retryall=r3.button("Retry all retrieval failures",disabled=retrieval_failed_count==0,key="retryall")
+    st.subheader("Retrieval retries");st.caption("Retries only RETRIEVAL_FAILED records; successful and NOT_ASSESSED records are left untouched.");st.metric("Retrieval failures awaiting retry",retrieval_failed_count);retry_box=st.empty();r1,r2,r3=st.columns(3);retry5=r1.button("Retry next 5",disabled=retrieval_failed_count==0,key=f"retry5_{queue_widget_key}");retry10=r2.button("Retry next 10",disabled=retrieval_failed_count==0,key=f"retry10_{queue_widget_key}");retryall=r3.button("Retry all retrieval failures",disabled=retrieval_failed_count==0,key=f"retryall_{queue_widget_key}")
     if retry5 or retry10 or retryall:
         lim=5 if retry5 else 10 if retry10 else None
         with st.spinner("Retrying retrieval failures..."):result=run_batch(queue_path,process_one,limit=lim,email=email,key=key,force=True,retry_retrieval_failed=True,retry_only=True,progress=lambda m:retry_box.code(m),detector_version="v5-alpha-retrieval-retry")

@@ -30,6 +30,9 @@ def _clean_optional(value):
     return value if value else None
 
 
+def _parse_optional_int(value):
+    value = _clean_optional(value)
+    return None if value is None else int(value)
 def _parse_year(value):
     value = _clean_optional(value)
     return None if value is None else int(value)
@@ -159,7 +162,7 @@ def load_queue(queue_csv: str | Path) -> list[AssessmentQueueRecord]:
         reader = csv.DictReader(handle)
         if reader.fieldnames is None:
             raise ValueError(f"Assessment queue has no header: {queue_csv}")
-        legacy_optional_fields = {'undetermined_reason', 'pre_llm_das_status', 'pre_llm_das_text', 'llm_used', 'llm_model', 'llm_reason', 'llm_recommended_status', 'llm_evidence', 'llm_confidence', 'llm_error', 'final_decision_method'}
+        legacy_optional_fields = {'undetermined_reason', 'pre_llm_das_status', 'pre_llm_das_text', 'llm_used', 'llm_model', 'llm_reason', 'llm_recommended_status', 'llm_evidence', 'llm_confidence', 'llm_error', 'final_decision_method', 'source_population', 'input_group', 'input_row_number'}
         missing = (set(QUEUE_FIELDNAMES) - legacy_optional_fields) - set(reader.fieldnames)
         if missing:
             raise ValueError("Assessment queue is missing fields: " + ", ".join(sorted(missing)))
@@ -168,6 +171,9 @@ def load_queue(queue_csv: str | Path) -> list[AssessmentQueueRecord]:
             records.append(AssessmentQueueRecord(
                 corpus_id=row["corpus_id"],
                 openalex_id=row["openalex_id"],
+                source_population=_clean_optional(row.get("source_population")),
+                input_group=_clean_optional(row.get("input_group")),
+                input_row_number=_parse_optional_int(row.get("input_row_number")),
                 doi=_clean_optional(row["doi"]),
                 title=_clean_optional(row["title"]),
                 publication_year=_parse_year(row["publication_year"]),
@@ -220,3 +226,125 @@ def queue_summary(queue: Sequence[AssessmentQueueRecord]) -> dict:
         "assessed": sum(record.assessment_status == "ASSESSED" for record in queue),
         "assessment_failed": sum(record.assessment_status == "ASSESSMENT_FAILED" for record in queue),
     }
+
+
+# ---------------------------------------------------------------------------
+# Bespoke DOI queue support
+# ---------------------------------------------------------------------------
+import io
+import re
+from dataclasses import dataclass
+
+
+@dataclass
+class BespokeDOIInput:
+    doi: str
+    title: str | None = None
+    group: str | None = None
+    input_row_number: int | None = None
+
+
+def normalize_input_doi(value: str) -> str:
+    raw = str(value or "").strip()
+    raw = re.sub(
+        r"(?i)^(?:doi:\s*|https?://(?:dx\.)?doi\.org/)",
+        "",
+        raw,
+    ).strip()
+    match = re.search(r"10\.\d{4,9}/\S+", raw, re.I)
+    if not match:
+        return ""
+    return match.group(0).rstrip(".,;:)]}").lower()
+
+
+def safe_queue_slug(value: str) -> str:
+    slug = re.sub(r"[^a-z0-9_-]+", "_", str(value or "").lower())
+    slug = re.sub(r"[_-]{2,}", "_", slug).strip("_-")
+    if not slug:
+        raise ValueError("Queue name must contain letters or numbers.")
+    return slug
+
+
+def parse_bespoke_doi_csv(
+    csv_bytes: bytes,
+    *,
+    doi_column: str,
+    title_column: str | None = None,
+    group_column: str | None = None,
+) -> dict:
+    text = csv_bytes.decode("utf-8-sig")
+    reader = csv.DictReader(io.StringIO(text))
+    if reader.fieldnames is None:
+        raise ValueError("Uploaded CSV has no header.")
+    if doi_column not in reader.fieldnames:
+        raise ValueError(f"DOI column not found: {doi_column}")
+
+    records, duplicates, invalid_rows = [], [], []
+    seen = set()
+    input_rows = 0
+    for row_number, row in enumerate(reader, start=2):
+        input_rows += 1
+        doi = normalize_input_doi(row.get(doi_column, ""))
+        if not doi:
+            invalid_rows.append(row_number)
+            continue
+        if doi in seen:
+            duplicates.append({"row": row_number, "doi": doi})
+            continue
+        seen.add(doi)
+        records.append(
+            BespokeDOIInput(
+                doi=doi,
+                title=_clean_optional(row.get(title_column)) if title_column else None,
+                group=_clean_optional(row.get(group_column)) if group_column else None,
+                input_row_number=row_number,
+            )
+        )
+    return {
+        "records": records,
+        "input_rows": input_rows,
+        "valid_rows": input_rows - len(invalid_rows),
+        "unique_dois": len(records),
+        "duplicates": duplicates,
+        "invalid_rows": invalid_rows,
+    }
+
+
+def build_bespoke_assessment_queue(
+    inputs: Sequence[BespokeDOIInput],
+    *,
+    population_name: str,
+    output_path: str | Path,
+    overwrite: bool = False,
+) -> list[AssessmentQueueRecord]:
+    output_path = Path(output_path)
+    if output_path.exists() and not overwrite:
+        raise FileExistsError(f"Queue already exists: {output_path}")
+    slug = safe_queue_slug(population_name)
+    queue = []
+    seen = set()
+    for position, item in enumerate(inputs, start=1):
+        doi = normalize_input_doi(item.doi)
+        if not doi or doi in seen:
+            continue
+        seen.add(doi)
+        queue.append(
+            AssessmentQueueRecord(
+                corpus_id=f"bespoke:{slug}:{position}",
+                openalex_id="",
+                source_population=population_name,
+                input_group=item.group,
+                input_row_number=item.input_row_number,
+                doi=doi,
+                title=item.title,
+                landing_page_url=f"https://doi.org/{doi}",
+                notes="Bespoke DOI queue; metadata will be resolved during assessment.",
+            )
+        )
+    if not queue:
+        raise ValueError("No valid unique DOIs were supplied.")
+    save_queue(queue, output_path)
+    reloaded = load_queue(output_path)
+    if len(reloaded) != len(queue):
+        raise ValueError("Saved bespoke queue failed row-count validation.")
+    return reloaded

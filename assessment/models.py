@@ -9,6 +9,9 @@ from assessment.status import NOT_ASSESSED, NOT_ATTEMPTED, DAS_NOT_ASSESSED
 class AssessmentQueueRecord:
     corpus_id: str
     openalex_id: str
+    source_population: Optional[str] = None
+    input_group: Optional[str] = None
+    input_row_number: Optional[int] = None
     doi: Optional[str] = None
     title: Optional[str] = None
     publication_year: Optional[int] = None
