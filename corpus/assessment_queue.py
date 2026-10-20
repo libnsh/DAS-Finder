@@ -162,7 +162,7 @@ def load_queue(queue_csv: str | Path) -> list[AssessmentQueueRecord]:
         reader = csv.DictReader(handle)
         if reader.fieldnames is None:
             raise ValueError(f"Assessment queue has no header: {queue_csv}")
-        legacy_optional_fields = {'undetermined_reason', 'pre_llm_das_status', 'pre_llm_das_text', 'llm_used', 'llm_model', 'llm_reason', 'llm_recommended_status', 'llm_evidence', 'llm_confidence', 'llm_error', 'final_decision_method', 'source_population', 'input_group', 'input_row_number'}
+        legacy_optional_fields = {'undetermined_reason', 'pre_llm_das_status', 'pre_llm_das_text', 'llm_used', 'llm_model', 'llm_reason', 'llm_recommended_status', 'llm_evidence', 'llm_confidence', 'llm_error', 'final_decision_method', 'source_population', 'input_group', 'input_row_number', 'is_oa', 'oa_status', 'oa_url'}
         missing = (set(QUEUE_FIELDNAMES) - legacy_optional_fields) - set(reader.fieldnames)
         if missing:
             raise ValueError("Assessment queue is missing fields: " + ", ".join(sorted(missing)))
@@ -180,6 +180,9 @@ def load_queue(queue_csv: str | Path) -> list[AssessmentQueueRecord]:
                 publication_date=_clean_optional(row["publication_date"]),
                 source_title=_clean_optional(row["source_title"]),
                 publisher=_clean_optional(row["publisher"]),
+                is_oa=_parse_optional_bool(row.get("is_oa")),
+                oa_status=_clean_optional(row.get("oa_status")),
+                oa_url=_clean_optional(row.get("oa_url")),
                 landing_page_url=_clean_optional(row["landing_page_url"]),
                 pdf_url=_clean_optional(row["pdf_url"]),
                 assessment_status=row["assessment_status"],
@@ -245,16 +248,32 @@ class BespokeDOIInput:
 
 
 def normalize_input_doi(value: str) -> str:
+    """Normalize DOI input from plain DOIs and DOI URLs.
+
+    URL fragments and query strings are stripped before DOI extraction so
+    exported links such as 10.1007/example#abs1 do not become malformed DOIs.
+    Internal DOI punctuation is otherwise preserved.
+    """
     raw = str(value or "").strip()
+    if not raw:
+        return ""
+
     raw = re.sub(
         r"(?i)^(?:doi:\s*|https?://(?:dx\.)?doi\.org/)",
         "",
         raw,
     ).strip()
+
+    # URL decorations are not part of a DOI.
+    raw = raw.split("#", 1)[0]
+    raw = raw.split("?", 1)[0]
+
     match = re.search(r"10\.\d{4,9}/\S+", raw, re.I)
     if not match:
         return ""
-    return match.group(0).rstrip(".,;:)]}").lower()
+
+    doi = match.group(0).strip().rstrip(".,;:)]}")
+    return doi.lower()
 
 
 def safe_queue_slug(value: str) -> str:

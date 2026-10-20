@@ -74,3 +74,46 @@ cache/
 # Backup / temporary Office files
 *.bak
 ~$*
+# DAS Finder operational assessment outputs
+data/bespoke_*_assessment_queue*.csv
+data/*_qwen_test_queue_*.csv
+data/*_retrieval_diagnostics.csv
+data/*_audit_*.csv
+
+# Local source/input exports
+data/Journal articles_*.csv
+
+# Temporary patch and migration scripts
+patch_*.py
+apply_*_retrieval_*.py
+repair_*.py
+
+# Temporary development backups
+*.before_*
+*.recursive_patch_backup
+
+# Python generated files
+__pycache__/
+*.py[cod]
+
+# Virtual environments
+.venv/
+venv/
+
+# Local caches
+cache_v5/
+
+# Local model/runtime storage
+models/
+ollama/
+
+# Local secrets/config
+.env
+.env.*
+.streamlit/secrets.toml
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

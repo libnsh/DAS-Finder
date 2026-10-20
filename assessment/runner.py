@@ -59,7 +59,10 @@ def pending_indices(queue: list[AssessmentQueueRecord], *, retry_failed: bool = 
         eligible = record.assessment_status == NOT_ASSESSED
         if retry_failed and record.assessment_status == ASSESSMENT_FAILED:
             eligible = True
-        if retry_retrieval_failed and record.retrieval_status == RETRIEVAL_FAILED:
+        if retry_retrieval_failed and (
+            record.retrieval_status == RETRIEVAL_FAILED
+            or record.undetermined_reason in {"RETRIEVAL_FAILED", "NO_RETRIEVABLE_SOURCE"}
+        ):
             eligible = True
         if eligible:
             indices.append(index)
@@ -89,7 +92,13 @@ def run_batch(
         indices = [
             i for i, record in enumerate(queue)
             if (retry_failed and record.assessment_status == ASSESSMENT_FAILED)
-            or (retry_retrieval_failed and record.retrieval_status == RETRIEVAL_FAILED)
+            or (
+                retry_retrieval_failed
+                and (
+                    record.retrieval_status == RETRIEVAL_FAILED
+                    or record.undetermined_reason in {"RETRIEVAL_FAILED", "NO_RETRIEVABLE_SOURCE"}
+                )
+            )
         ]
     else:
         indices = pending_indices(queue, retry_failed=retry_failed, retry_retrieval_failed=retry_retrieval_failed)
@@ -109,7 +118,7 @@ def run_batch(
 
     summary = queue_summary(queue)
     summary["processed_this_run"] = processed
-    summary["retrieval_failed_remaining"] = sum(r.retrieval_status == RETRIEVAL_FAILED for r in queue)
+    summary["retrieval_failed_remaining"] = sum((r.retrieval_status == RETRIEVAL_FAILED or r.undetermined_reason in {"RETRIEVAL_FAILED", "NO_RETRIEVABLE_SOURCE"}) for r in queue)
     summary["assessment_failed_remaining"] = sum(r.assessment_status == ASSESSMENT_FAILED for r in queue)
     summary["not_assessed_remaining"] = sum(r.assessment_status == NOT_ASSESSED for r in queue)
     return summary

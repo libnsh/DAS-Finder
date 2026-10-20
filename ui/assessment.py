@@ -8,6 +8,8 @@ import streamlit as st
 from pipeline import process_one
 from openalex_diagnostics import get_all_diagnostics
 from assessment.runner import get_queue_summary, run_batch, run_one
+from llm.qwen_client import configured_model, installed_models, qwen_available
+from llm.queue_reviewer import qwen_queue_summary, run_qwen_queue
 from assessment.status import RETRIEVAL_FAILED
 from corpus.assessment_queue import load_queue
 
@@ -47,6 +49,79 @@ def _undetermined_dataframe(queue):
     rows += [{"Reason": reason, "Records": count} for reason, count in sorted(counts.items()) if reason not in order]
     return pd.DataFrame(rows, columns=["Reason", "Records"])
 
+
+
+RETRIEVAL_DIAGNOSTIC_CLASSES = (
+    "PUBLISHER_BLOCKED_403",
+    "RETRIEVAL_TIMEOUT",
+    "SOURCE_OPERATION_TIMEOUT",
+    "ARTICLE_RETRIEVAL_BUDGET_EXHAUSTED",
+    "CONNECTION_FAILED",
+    "HTTP_RETRIEVAL_ERROR",
+    "CONTENT_RETRIEVAL_FAILED",
+    "RATE_LIMITED",
+    "LOCATION_NOT_FOUND_404",
+    "INVALID_PDF",
+    "PDF_PARSE_FAILED",
+    "INVALID_XML",
+    "XML_PARSE_FAILED",
+    "HTML_PARSE_FAILED",
+    "INSUFFICIENT_STRUCTURED_TEXT",
+    "CONTENT_TYPE_MISMATCH",
+)
+
+
+def _retrieval_diagnostic_rows(queue):
+    """Build one diagnostic row per unresolved or VOR-unverified article."""
+    rows = []
+    unresolved_reasons = {
+        "RETRIEVAL_FAILED",
+        "NO_RETRIEVABLE_SOURCE",
+        "VOR_NOT_VERIFIED",
+    }
+    for record in queue:
+        reason = getattr(record, "undetermined_reason", None)
+        if reason not in unresolved_reasons:
+            continue
+        notes = str(getattr(record, "notes", None) or "")
+        last_error = str(getattr(record, "last_error", None) or "")
+        searchable = f"{notes} | {last_error}"
+        flags = {
+            failure_class: failure_class in searchable
+            for failure_class in RETRIEVAL_DIAGNOSTIC_CLASSES
+        }
+        matched = [name for name, present in flags.items() if present]
+        rows.append({
+            "DOI": record.doi or "",
+            "Title": record.title or "",
+            "Publisher": getattr(record, "publisher", None) or "UNKNOWN",
+            "OA status": getattr(record, "oa_status", None) or "UNKNOWN",
+            "Retrieval status": record.retrieval_status or "UNKNOWN",
+            "Undetermined reason": reason,
+            "Retrieval source": record.retrieval_source or "",
+            "Retrieval URL": record.retrieval_url or "",
+            "Assessment attempts": record.assessment_attempts,
+            "Main retrieval problem": matched[0] if matched else "UNCLASSIFIED",
+            **{f"has_{name.lower()}": present for name, present in flags.items()},
+            "Last error": last_error,
+            "Notes": notes,
+        })
+    return rows
+
+
+def _retrieval_failure_counts(diagnostic_df):
+    if diagnostic_df.empty:
+        return pd.DataFrame(columns=["Failure class", "Records"])
+    rows = []
+    for failure_class in RETRIEVAL_DIAGNOSTIC_CLASSES:
+        column = f"has_{failure_class.lower()}"
+        count = int(diagnostic_df[column].sum()) if column in diagnostic_df else 0
+        if count:
+            rows.append({"Failure class": failure_class, "Records": count})
+    unclassified = int((diagnostic_df["Main retrieval problem"] == "UNCLASSIFIED").sum())
+    if unclassified:
+        rows.append({"Failure class": "UNCLASSIFIED", "Records": unclassified})
+    return pd.DataFrame(rows, columns=["Failure class", "Records"])
 
 def _find_test_options(queue):
     return [r for r in queue if r.doi]
@@ -104,7 +179,7 @@ def render_assessment(
         return
 
     queue=load_queue(queue_path);summary=get_queue_summary(queue_path)
-    retrieval_failed_count=sum(r.retrieval_status==RETRIEVAL_FAILED for r in queue)
+    retrieval_failed_count=sum((r.retrieval_status == RETRIEVAL_FAILED or r.undetermined_reason in {"RETRIEVAL_FAILED", "NO_RETRIEVABLE_SOURCE"}) for r in queue)
     st.subheader("Queue status");cols=st.columns(6)
     cols[0].metric("Population",summary.get("total",0));cols[1].metric("Assessed",summary.get("assessed",0));cols[2].metric("Not assessed",summary.get("not_assessed",0));cols[3].metric("Assessment failed",summary.get("assessment_failed",0));cols[4].metric("Retrieval failed",retrieval_failed_count);cols[5].metric("Without DOI",summary.get("without_doi",0))
     retrieval=_status_counts(queue,"retrieval_status");das=_status_counts(queue,"das_status")
@@ -146,13 +221,182 @@ def render_assessment(
     with c1: st.markdown("#### Retrieval status");st.dataframe(pd.DataFrame(sorted(retrieval.items()),columns=["Status","Records"]),hide_index=True,use_container_width=True)
     with c2: st.markdown("#### DAS status");st.dataframe(pd.DataFrame(sorted(das.items()),columns=["Status","Records"]),hide_index=True,use_container_width=True)
 
+
+
+    st.subheader("Optional local Qwen review")
+    qwen_model = configured_model() or "qwen3:4b-instruct"
+    ollama_ready = qwen_available()
+    model_installed = False
+    installed = []
+    if ollama_ready:
+        try:
+            installed = installed_models()
+            model_installed = qwen_model in installed
+        except Exception:
+            installed = []
+
+    qwen_summary = qwen_queue_summary(queue)
+    q1, q2, q3, q4 = st.columns(4)
+    q1.metric("Qwen available", "Yes" if ollama_ready and model_installed else "No")
+    q2.metric("Eligible", qwen_summary["eligible"])
+    q3.metric("Reviewed", qwen_summary["successful"])
+    q4.metric("Review errors", qwen_summary["errors"])
+
+    if not ollama_ready:
+        st.info(
+            "Ollama is not available at http://localhost:11434. "
+            "Deterministic DAS assessment remains fully available."
+        )
+    elif not model_installed:
+        st.warning(
+            f"Configured model {qwen_model!r} is not installed. "
+            f"Installed models: {installed or 'none'}"
+        )
+    else:
+        st.caption(
+            f"Model: {qwen_model}. Qwen reviews candidate passages only. "
+            "Python das_status, das_text, undetermined_reason, and availability "
+            "flags remain authoritative and are not changed."
+        )
+
+    qwen_progress = st.empty()
+    qwen_result = st.empty()
+
+    def _run_qwen(limit=None, retry_errors=False):
+        try:
+            summary = run_qwen_queue(
+                queue_path,
+                limit=limit,
+                model=qwen_model,
+                timeout=300,
+                retry_errors=retry_errors,
+                progress=qwen_progress.info,
+            )
+            qwen_result.success(
+                f"Qwen review complete. Processed {summary['processed_this_run']} "
+                f"record(s); {summary['successful']} successful review(s); "
+                f"{summary['errors']} error(s)."
+            )
+            st.rerun()
+        except Exception as exc:
+            qwen_result.error(f"Qwen queue review failed: {type(exc).__name__}: {exc}")
+
+    qc1, qc2, qc3, qc4 = st.columns(4)
+    controls_disabled = not (ollama_ready and model_installed)
+    if qc1.button(
+        "Review next 5",
+        disabled=controls_disabled or qwen_summary["unreviewed_eligible"] == 0,
+        key=f"qwen_next5_{queue_widget_key}",
+    ):
+        _run_qwen(limit=5)
+    if qc2.button(
+        "Review next 10",
+        disabled=controls_disabled or qwen_summary["unreviewed_eligible"] == 0,
+        key=f"qwen_next10_{queue_widget_key}",
+    ):
+        _run_qwen(limit=10)
+    if qc3.button(
+        "Review all eligible",
+        disabled=controls_disabled or qwen_summary["unreviewed_eligible"] == 0,
+        key=f"qwen_all_{queue_widget_key}",
+    ):
+        _run_qwen()
+    if qc4.button(
+        "Retry Qwen errors",
+        disabled=controls_disabled or qwen_summary["errors"] == 0,
+        key=f"qwen_retry_{queue_widget_key}",
+    ):
+        _run_qwen(retry_errors=True)
+
+    st.subheader("Retrieval diagnostics after retry")
+    diagnostic_df = pd.DataFrame(_retrieval_diagnostic_rows(queue))
+    if diagnostic_df.empty:
+        st.success("No RETRIEVAL_FAILED, NO_RETRIEVABLE_SOURCE, or VOR_NOT_VERIFIED records remain.")
+    else:
+        outcome_counts = (
+            diagnostic_df["Undetermined reason"]
+            .value_counts()
+            .rename_axis("Article outcome")
+            .reset_index(name="Records")
+        )
+        failure_counts = _retrieval_failure_counts(diagnostic_df)
+        d1, d2 = st.columns(2)
+        with d1:
+            st.markdown("#### Article outcomes")
+            st.dataframe(outcome_counts, hide_index=True, use_container_width=True)
+            st.bar_chart(
+                outcome_counts.set_index("Article outcome"),
+                horizontal=True,
+                height=250,
+            )
+        with d2:
+            st.markdown("#### Source-level failure signals")
+            if failure_counts.empty:
+                st.info("No recognised source-level failure class was found in the recorded notes.")
+            else:
+                st.dataframe(failure_counts, hide_index=True, use_container_width=True)
+                st.bar_chart(
+                    failure_counts.set_index("Failure class"),
+                    horizontal=True,
+                    height=250,
+                )
+
+        st.markdown("#### Affected records")
+        display_columns = [
+            "DOI",
+            "Title",
+            "Publisher",
+            "OA status",
+            "Retrieval status",
+            "Undetermined reason",
+            "Main retrieval problem",
+            "Assessment attempts",
+        ]
+        st.dataframe(
+            diagnostic_df[display_columns],
+            hide_index=True,
+            use_container_width=True,
+        )
+
+        p1, p2 = st.columns(2)
+        with p1:
+            st.markdown("#### Unresolved records by publisher")
+            publisher_counts = (
+                diagnostic_df["Publisher"]
+                .value_counts()
+                .rename_axis("Publisher")
+                .reset_index(name="Records")
+            )
+            st.dataframe(publisher_counts, hide_index=True, use_container_width=True)
+        with p2:
+            st.markdown("#### Unresolved records by OA status")
+            oa_counts = (
+                diagnostic_df["OA status"]
+                .value_counts()
+                .rename_axis("OA status")
+                .reset_index(name="Records")
+            )
+            st.dataframe(oa_counts, hide_index=True, use_container_width=True)
+
+        diagnostic_csv = diagnostic_df.to_csv(index=False).encode("utf-8")
+        diagnostics_name = queue_path.with_name(
+            f"{queue_path.stem}_retrieval_diagnostics.csv"
+        ).name
+        st.download_button(
+            "Download retrieval diagnostics",
+            diagnostic_csv,
+            diagnostics_name,
+            "text/csv",
+            key=f"download_retrieval_diagnostics_{queue_widget_key}",
+        )
+
     st.subheader("Test one article");options=_find_test_options(queue);by_label={f"{r.doi} | {r.title or r.openalex_id}":r for r in options};selected=st.selectbox("Article",options=list(by_label),index=None,placeholder="Choose a DOI-bearing article");force_one=st.checkbox("Force reprocess selected article",value=False);one_progress=st.empty()
     if st.button("Test selected article",disabled=not selected):
         rec=by_label[selected]
         with st.spinner("Assessing selected article..."):updated=run_one(queue_path,process_one,openalex_id=rec.openalex_id,email=email,key=key,force=force_one,progress=lambda m:one_progress.code(m),detector_version="v5-alpha-dashboard")
         st.success("Article assessment saved to queue.");st.json(updated.to_dict())
 
-    st.subheader("Retrieval retries");st.caption("Retries only RETRIEVAL_FAILED records; successful and NOT_ASSESSED records are left untouched.");st.metric("Retrieval failures awaiting retry",retrieval_failed_count);retry_box=st.empty();r1,r2,r3=st.columns(3);retry5=r1.button("Retry next 5",disabled=retrieval_failed_count==0,key=f"retry5_{queue_widget_key}");retry10=r2.button("Retry next 10",disabled=retrieval_failed_count==0,key=f"retry10_{queue_widget_key}");retryall=r3.button("Retry all retrieval failures",disabled=retrieval_failed_count==0,key=f"retryall_{queue_widget_key}")
+    st.subheader("Retrieval retries");st.caption("Retries RETRIEVAL_FAILED and NO_RETRIEVABLE_SOURCE outcomes; successful, VOR_NOT_VERIFIED, and NOT_ASSESSED records are left untouched.");st.metric("Hard retrieval outcomes awaiting retry",retrieval_failed_count);retry_box=st.empty();r1,r2,r3=st.columns(3);retry5=r1.button("Retry next 5",disabled=retrieval_failed_count==0,key=f"retry5_{queue_widget_key}");retry10=r2.button("Retry next 10",disabled=retrieval_failed_count==0,key=f"retry10_{queue_widget_key}");retryall=r3.button("Retry all hard retrieval outcomes",disabled=retrieval_failed_count==0,key=f"retryall_{queue_widget_key}")
     if retry5 or retry10 or retryall:
         lim=5 if retry5 else 10 if retry10 else None
         with st.spinner("Retrying retrieval failures..."):result=run_batch(queue_path,process_one,limit=lim,email=email,key=key,force=True,retry_retrieval_failed=True,retry_only=True,progress=lambda m:retry_box.code(m),detector_version="v5-alpha-retrieval-retry")

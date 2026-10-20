@@ -49,6 +49,16 @@ def apply_engine_result(r,x,detector_version):
     r.llm_confidence=None
     r.llm_error=None
     r.final_decision_method="deterministic"
+    engine_source_title=_clean(getattr(x,'source_title',None))
+    engine_publisher=_clean(getattr(x,'publisher',None))
+    if engine_source_title:r.source_title=engine_source_title
+    if engine_publisher:r.publisher=engine_publisher
+    engine_is_oa=getattr(x,'is_oa',None)
+    if engine_is_oa is not None:r.is_oa=bool(engine_is_oa)
+    engine_oa_status=_clean(getattr(x,'oa_status',None))
+    engine_oa_url=_clean(getattr(x,'oa_url',None))
+    if engine_oa_status:r.oa_status=engine_oa_status
+    if engine_oa_url:r.oa_url=engine_oa_url
     r.retrieval_status=map_retrieval_status(x)
     r.retrieval_source=_clean(getattr(x,'fulltext_source',None))
     r.retrieval_url=_clean(getattr(x,'retrieval_url',None))

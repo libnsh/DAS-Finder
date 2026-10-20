@@ -11,7 +11,7 @@ from llm.schemas import DASReview
 
 
 DEFAULT_OLLAMA_URL = "http://localhost:11434"
-DEFAULT_TIMEOUT = 120
+DEFAULT_TIMEOUT = 300
 
 
 class QwenUnavailable(RuntimeError):

@@ -18,6 +18,9 @@ class AssessmentQueueRecord:
     publication_date: Optional[str] = None
     source_title: Optional[str] = None
     publisher: Optional[str] = None
+    is_oa: Optional[bool] = None
+    oa_status: Optional[str] = None
+    oa_url: Optional[str] = None
     landing_page_url: Optional[str] = None
     pdf_url: Optional[str] = None
 

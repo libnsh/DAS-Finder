@@ -1,16 +1,14 @@
 import requests
 from bs4 import BeautifulSoup
 from urllib.parse import urljoin
-
 from cache_store import content_path
 from extraction import pdf_document, tei_document, html_document
-from http_client import CLIENT
+from http_client import CLIENT, DEFAULT_TIMEOUT
 
 H = {
     'User-Agent': 'DASFinder/4.0-experimental',
     'Accept': 'text/html,application/xml,application/pdf;q=.9,*/*;q=.5',
 }
-
 SUPPLEMENT_TERMS = (
     'data supplement',
     'supplementary data',
@@ -43,6 +41,11 @@ def supplement_evidence(data, fmt, base_url=''):
 
 
 def retrieve_source(c, key=''):
+    """Retrieve one candidate without allowing a source timeout to escape.
+
+    A timed-out source returns a normal failed analysis. pipeline.process_one
+    already records that failure and continues to the next candidate.
+    """
     url = c['url']
     fmt = c['format']
     p = content_path(url, fmt)
@@ -69,7 +72,13 @@ def retrieve_source(c, key=''):
             h = dict(H)
             h.update(c.get('headers') or {})
             params = {'api_key': key} if key and 'content.openalex.org' in url else None
-            r = CLIENT.get(url, headers=h, params=params, timeout=45, allow_redirects=True)
+            r = CLIENT.get(
+                url,
+                headers=h,
+                params=params,
+                timeout=DEFAULT_TIMEOUT,
+                allow_redirects=True,
+            )
             data = r.content
             base['url'] = r.url
             if len(data) > 200:
@@ -86,7 +95,6 @@ def retrieve_source(c, key=''):
             supplementary_material_links=supp_links,
             supplementary_material_labels=supp_labels,
         )
-
         doc = (
             pdf_document(data) if fmt == 'pdf'
             else tei_document(data) if fmt == 'tei_xml'
@@ -94,23 +102,47 @@ def retrieve_source(c, key=''):
         )
         if doc.raw_characters < 500:
             raise ValueError('too little structured text')
-        base.update(document=doc, format=fmt, article_like=True, fulltext_complete=True)
-        return base
-    except requests.HTTPError as e:
-        s = e.response.status_code if e.response is not None else None
         base.update(
-            error=str(e),
-            http_status=s,
+            document=doc,
+            format=fmt,
+            article_like=True,
+            fulltext_complete=True,
+        )
+        return base
+
+    except requests.exceptions.Timeout as exc:
+        base.update(
+            error=f'{type(exc).__name__}: {exc}',
+            failure_class='RETRIEVAL_TIMEOUT',
+        )
+        return base
+    except requests.exceptions.ConnectionError as exc:
+        base.update(
+            error=f'{type(exc).__name__}: {exc}',
+            failure_class='CONNECTION_FAILED',
+        )
+        return base
+    except requests.HTTPError as exc:
+        status = exc.response.status_code if exc.response is not None else None
+        base.update(
+            error=str(exc),
+            http_status=status,
             failure_class={
                 403: 'PUBLISHER_BLOCKED_403',
                 404: 'LOCATION_NOT_FOUND_404',
                 429: 'RATE_LIMITED',
-            }.get(s, 'HTTP_RETRIEVAL_ERROR'),
+            }.get(status, 'HTTP_RETRIEVAL_ERROR'),
         )
         return base
-    except Exception as e:
+    except requests.exceptions.RequestException as exc:
         base.update(
-            error=f'{type(e).__name__}: {e}',
+            error=f'{type(exc).__name__}: {exc}',
+            failure_class='HTTP_RETRIEVAL_ERROR',
+        )
+        return base
+    except Exception as exc:
+        base.update(
+            error=f'{type(exc).__name__}: {exc}',
             failure_class='CONTENT_RETRIEVAL_FAILED',
         )
         return base

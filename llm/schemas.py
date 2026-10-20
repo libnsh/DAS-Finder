@@ -1,12 +1,7 @@
 """Strict schemas for optional local LLM review."""
 from typing import Literal
 
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-    model_validator,
-)
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class DASReview(BaseModel):
@@ -32,7 +27,8 @@ class DASReview(BaseModel):
         description=(
             "Exact quotation copied from the supplied article passage "
             "that supports the review decision. Required for a positive "
-            "DAS determination and permitted for negative decisions."
+            "DAS determination and permitted for negative or undetermined "
+            "decisions."
         ),
     )
 
@@ -48,13 +44,11 @@ class DASReview(BaseModel):
 
     @model_validator(mode="after")
     def validate_internal_consistency(self):
-        """Reject internally inconsistent model recommendations."""
-
+        """Reject genuinely contradictory model recommendations."""
         positive_statuses = {
             "FULL_STATEMENT_FOUND",
             "POSSIBLE_STATEMENT",
         }
-
         negative_statuses = {
             "NO_STATEMENT_FOUND",
             "UNDETERMINED",
@@ -73,8 +67,7 @@ class DASReview(BaseModel):
 
         if self.is_das and not self.evidence_text:
             raise ValueError(
-                "A positive DAS determination requires non-empty "
-                "evidence_text."
+                "A positive DAS determination requires non-empty evidence_text."
             )
 
         if (
@@ -82,16 +75,11 @@ class DASReview(BaseModel):
             and self.confidence == "LOW"
         ):
             raise ValueError(
-                "FULL_STATEMENT_FOUND cannot be recommended with LOW "
-                "confidence."
+                "FULL_STATEMENT_FOUND cannot be recommended with LOW confidence."
             )
 
-        if (
-            self.recommended_status == "UNDETERMINED"
-            and self.confidence == "HIGH"
-        ):
-            raise ValueError(
-                "UNDETERMINED cannot be returned with HIGH confidence."
-            )
+        # HIGH confidence + UNDETERMINED is valid: the reviewer may be highly
+        # confident that the supplied candidate passage is insufficient to
+        # establish a positive or negative article-level DAS conclusion.
 
         return self

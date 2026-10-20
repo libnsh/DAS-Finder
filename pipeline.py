@@ -1,7 +1,9 @@
 import json
+from time import monotonic
 from cache_store import load_result, save_result
 from detection import detect
 from fulltext import retrieve_source
+from source_operation import retrieve_source_bounded
 from metadata_guard import is_metadata_only_html
 from models import Result
 from openalex_client import get_work, normalize_doi
@@ -18,6 +20,44 @@ def should_continue_discovery(candidate, analysis, detection):
     non_authoritative = bool(candidate.get("repository")) or authority in NON_AUTHORITATIVE_AUTHORITIES or not bool(analysis.get("authoritative_negative"))
     return detection.status == "POSSIBLE_STATEMENT" and non_authoritative
 
+
+ARTICLE_RETRIEVAL_BUDGET_SECONDS = 240
+SOURCE_ATTEMPT_LIMITS = {
+    "openalex_oa": 3,
+    "openalex_repository": 3,
+    "openalex_content": 2,
+}
+
+def _normalized_candidate_url(candidate):
+    return str(candidate.get("url") or "").strip().lower().rstrip("/")
+
+def _prepare_candidates(candidates):
+    """Deduplicate by target URL and cap high-volume source families.
+
+    The first occurrence keeps the existing retrieval priority/order. The same
+    URL is never retried under a different label or format.
+    """
+    seen_urls = set()
+    source_counts = {}
+    prepared = []
+    for candidate in candidates:
+        url = _normalized_candidate_url(candidate)
+        if not url or url in seen_urls:
+            continue
+        source = str(candidate.get("source") or "").strip().lower()
+        limit = SOURCE_ATTEMPT_LIMITS.get(source)
+        count = source_counts.get(source, 0)
+        if limit is not None and count >= limit:
+            continue
+        seen_urls.add(url)
+        source_counts[source] = count + 1
+        prepared.append(candidate)
+    return prepared
+
+# Kept as a compatibility alias for the existing focused tests.
+def _dedupe_candidates(candidates):
+    return _prepare_candidates(candidates)
+
 def process_one(raw, key="", force=False, progress=None, email=""):
     doi = normalize_doi(raw)
     if not doi:return Result("", processing_status="INVALID_DOI")
@@ -29,10 +69,26 @@ def process_one(raw, key="", force=False, progress=None, email=""):
     except Exception as exc:
         result.processing_status="OPENALEX_ERROR";result.notes=str(exc);return result
     result.title=work.get("title") or "";result.publication_year=work.get("publication_year");result.openalex_url=work.get("id") or "";result.openalex_id=result.openalex_url.rsplit("/",1)[-1]
+    primary_location=work.get("primary_location") or {}
+    primary_source=primary_location.get("source") or {}
+    result.source_title=primary_source.get("display_name") or ""
+    result.publisher=(primary_source.get("host_organization_name") or primary_source.get("host_organization") or "")
+    open_access=work.get("open_access") or {}
+    result.is_oa=open_access.get("is_oa")
+    result.oa_status=open_access.get("oa_status") or ""
+    result.oa_url=open_access.get("oa_url") or ""
     usable=[];logs=[];notes=[];supplement_links=[];supplement_labels=[]
-    for candidate in all_candidates(doi,work,email):
+    candidates=_prepare_candidates(list(all_candidates(doi,work,email)))
+    article_retrieval_started=monotonic()
+    for candidate in candidates:
+        remaining_budget=ARTICLE_RETRIEVAL_BUDGET_SECONDS-(monotonic()-article_retrieval_started)
+        if remaining_budget <= 0:
+            notes.append("ARTICLE_RETRIEVAL_BUDGET_EXHAUSTED")
+            if progress:progress(f"{doi}: ARTICLE_RETRIEVAL_BUDGET_EXHAUSTED")
+            break
         if progress:progress(f"{doi}: {candidate['source']}")
-        analysis=retrieve_source(candidate,key)
+        source_timeout=max(1,min(120,int(remaining_budget)))
+        analysis=retrieve_source_bounded(candidate,key,timeout=source_timeout)
         # Preserve supplement evidence even if this representation is later rejected as metadata-only.
         if analysis.get('supplementary_material_available'):
             for u in analysis.get('supplementary_material_links') or []:

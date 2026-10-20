@@ -1,10 +1,12 @@
 import os
+from pathlib import Path
 
 import streamlit as st
 
 from config import APP_NAME, APP_VERSION, DEFAULT_YEAR
 from ui.corpus import render_corpus_builder
 from ui.assessment import render_assessment
+from ui.bespoke_queue import render_bespoke_queue_builder
 
 st.set_page_config(page_title=f"{APP_NAME} {APP_VERSION}", layout="wide")
 st.title(f"{APP_NAME} {APP_VERSION}")
@@ -52,12 +54,34 @@ else:
     os.environ.pop("TDM_API_TOKEN", None)
     st.info("No Wiley TDM token supplied. Wiley TDM fallback will not be enabled.")
 
-render_corpus_builder(int(year), key=openalex_key)
-
-st.divider()
-
-render_assessment(
-    int(year),
-    email="N.Sheppard@leeds.ac.uk",
-    key=openalex_key,
+population_mode = st.radio(
+    "Assessment population",
+    options=["Annual Leeds corpus", "Bespoke DOI queue"],
+    horizontal=True,
+    key="assessment_population_mode",
 )
+
+if population_mode == "Annual Leeds corpus":
+    render_corpus_builder(int(year), key=openalex_key)
+    st.divider()
+    annual_queue = Path("data") / f"leeds_{int(year)}_assessment_queue.csv"
+    render_assessment(
+        int(year),
+        email="N.Sheppard@leeds.ac.uk",
+        key=openalex_key,
+        queue_path=annual_queue,
+        population_label=f"Annual Leeds corpus {int(year)}",
+    )
+else:
+    queue_path, population_label = render_bespoke_queue_builder(
+        openalex_key=openalex_key,
+    )
+    if queue_path:
+        st.divider()
+        render_assessment(
+            int(year),
+            email="N.Sheppard@leeds.ac.uk",
+            key=openalex_key,
+            queue_path=queue_path,
+            population_label=population_label,
+        )
