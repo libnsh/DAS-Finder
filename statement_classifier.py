@@ -1,8 +1,20 @@
 import re
 
 
+def _request_match_text(statement: str) -> str:
+    """Matching-only repair for common PDF spacing artefacts; preserve source text."""
+    text = statement or ""
+    text = re.sub(
+        r"(?i)available\s*from\s*the\s*corresponding\s*author\s*upon\s*reasonable\s*request",
+        "available from the corresponding author upon reasonable request",
+        text,
+    )
+    return text
+
+
 def classify(statement):
     text = statement or ""
+    request_text = _request_match_text(text)
     flags = {
         key: False for key in (
             "openly_available", "code_available", "controlled_access",
@@ -13,9 +25,20 @@ def classify(statement):
     }
     evidence = []
 
-    if re.search(r"(?i)(?:upon|on) reasonable request|available from (?:the )?(?:authors?|corresponding author)", text):
+    # Explicit data/dataset request-mediated access. Includes both canonical
+    # "available on request" wording and author-mediated variants, while
+    # avoiding generic "further information" enquiries.
+    if re.search(
+        r"(?is)(?:"
+        r"\b(?:data|dataset|datasets|raw data)\b[^.\n]{0,180}\b(?:is|are|was|were|will be|can be|may be)?\s*made?\s*available\s+(?:on|upon)\s+(?:reasonable\s+)?request\b"
+        r"|\b(?:data|dataset|datasets|raw data)\b[^.\n]{0,180}\bavailable\s+(?:on|upon)\s+(?:reasonable\s+)?request\b"
+        r"|\b(?:data|dataset|datasets|raw data|the data that support the findings of this study)\b[^.\n]{0,220}\bavailable\s+from\s+(?:the\s+)?(?:authors?|corresponding author)\b[^.\n]{0,100}\b(?:on|upon)\s+(?:reasonable\s+)?request\b"
+        r")",
+        request_text,
+    ):
         flags["available_on_request"] = True
         evidence.append("AVAILABLE_ON_REQUEST")
+
     if re.search(r"(?i)not publicly available|not openly available|not shared publicly", text):
         flags["not_publicly_available"] = True
         evidence.append("NOT_PUBLICLY_AVAILABLE")
@@ -40,6 +63,5 @@ def classify(statement):
     if not any(flags.values()):
         flags["other_access"] = True
         evidence.append("OTHER_ACCESS")
-
     flags["classification_evidence"] = "; ".join(evidence)
     return flags

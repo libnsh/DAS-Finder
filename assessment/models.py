@@ -12,6 +12,10 @@ class AssessmentQueueRecord:
     source_population: Optional[str] = None
     input_group: Optional[str] = None
     input_row_number: Optional[int] = None
+    symplectic_associated_dataset_link: Optional[str] = None
+    das_extracted_links: Optional[str] = None
+    das_dataset_dois: Optional[str] = None
+    dataset_link_match: Optional[str] = None
     doi: Optional[str] = None
     title: Optional[str] = None
     publication_year: Optional[int] = None

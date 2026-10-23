@@ -117,3 +117,10 @@ ollama/
 Thumbs.db
 .vscode/
 .idea/
+
+# Operational School/audit outputs
+audit/
+
+# Local SEE exports and backfills
+data/SEE_*.csv
+data/*_before_link_backfill.csv

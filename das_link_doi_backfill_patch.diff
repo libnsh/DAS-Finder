@@ -1,0 +1,252 @@
+*** DAS Finder v5: link/DOI enrichment patch
+*** Target: dataset_links.py + new scripts/backfill_dataset_links.py
+*** NOTE: apply the dataset_links.py hunk manually if surrounding lines differ.
+
+--- a/dataset_links.py
++++ b/dataset_links.py
+@@
++import re
++
++
++SPACED_DOI_URL_RE = re.compile(
++    r"""
++    https?\s*:\s*/\s*/\s*
++    (?:dx\.)?
++    doi\s*\.\s*org
++    \s*/\s*
++    (
++        10\s*\.\s*\d{4,9}
++        \s*/\s*
++        [^\s;,<>\"']+(?:\s+[^\s;,<>\"']+)*
++    )
++    """,
++    re.IGNORECASE | re.VERBOSE,
++)
++
++
++def _normalise_spaced_doi_candidate(value: str) -> str:
++    """Normalise PDF whitespace inside a DOI candidate for extraction only."""
++    value = re.sub(r"\s+", "", value.strip())
++    return value.rstrip(".,;:)]}")
++
++
++def extract_spaced_doi_links(text: str) -> list[str]:
++    """Recover DOI resolver URLs damaged by PDF text extraction whitespace."""
++    if not text:
++        return []
++
++    found: list[str] = []
++    for match in SPACED_DOI_URL_RE.finditer(text):
++        doi = _normalise_spaced_doi_candidate(match.group(1))
++        if not doi.lower().startswith("10."):
++            continue
++        link = f"https://doi.org/{doi}"
++        if link not in found:
++            found.append(link)
++    return found
++
+@@
+ def extract_das_links(text):
+@@
+-    return links
++    # Preserve existing extraction, then recover DOI resolver URLs whose
++    # components were separated by PDF text extraction whitespace.
++    for link in extract_spaced_doi_links(text):
++        if link not in links:
++            links.append(link)
++
++    return links
+
+--- /dev/null
++++ b/scripts/backfill_dataset_links.py
+@@
++#!/usr/bin/env python3
++"""Metadata-only backfill of DAS links, dataset DOIs and dataset-link match."""
++
++from __future__ import annotations
++
++import argparse
++import csv
++import shutil
++import sys
++from dataclasses import asdict, dataclass
++from pathlib import Path
++from typing import Any
++
++ROOT = Path(__file__).resolve().parents[1]
++if str(ROOT) not in sys.path:
++    sys.path.insert(0, str(ROOT))
++
++from dataset_links import extract_das_links, compare_dataset_links
++
++VERSION = "dataset-links-v2"
++PROTECTED = {
++    "record_id", "doi", "das_status", "das_heading", "das_text",
++    "retrieval_status", "retrieval_source", "retrieval_url",
++    "assessment_attempts", "assessment_timestamp",
++}
++DERIVED = ("das_extracted_links", "das_dataset_dois", "dataset_link_match")
++
++
++@dataclass
++class Change:
++    record_id: str
++    doi: str
++    field: str
++    old_value: str
++    new_value: str
++    reason: str
++    backfill_version: str = VERSION
++
++
++def clean(value: Any) -> str:
++    return "" if value is None else str(value).strip()
++
++
++def serialise(values: list[str]) -> str:
++    out: list[str] = []
++    for value in values:
++        value = clean(value)
++        if value and value not in out:
++            out.append(value)
++    return " | ".join(out)
++
++
++def canonical_dataset_dois(links: list[str]) -> list[str]:
++    out: list[str] = []
++    for link in links:
++        value = clean(link)
++        lower = value.lower()
++        if lower.startswith("10."):
++            doi = value
++        elif "doi.org/10." in lower:
++            doi = value[lower.index("10."):]
++        else:
++            continue
++        doi = doi.split("#", 1)[0].split("?", 1)[0].rstrip(".,;:)]}")
++        if doi and doi not in out:
++            out.append(doi)
++    return out
++
++
++def read_csv(path: Path):
++    with path.open("r", encoding="utf-8-sig", newline="") as f:
++        reader = csv.DictReader(f)
++        if reader.fieldnames is None:
++            raise RuntimeError("CSV has no header")
++        return list(reader), list(reader.fieldnames)
++
++
++def write_csv(path: Path, rows, fields):
++    with path.open("w", encoding="utf-8-sig", newline="") as f:
++        writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
++        writer.writeheader()
++        writer.writerows(rows)
++
++
++def snapshot(rows):
++    return [{field: clean(row.get(field)) for field in PROTECTED} for row in rows]
++
++
++def assert_protected(before, after):
++    if len(before) != len(after):
++        raise RuntimeError("Row count changed")
++    for index, (old, row) in enumerate(zip(before, after), start=1):
++        for field in PROTECTED:
++            if old[field] != clean(row.get(field)):
++                raise RuntimeError(f"Protected field changed at row {index}: {field}")
++
++
++def set_changed(row, field, value, reason, changes):
++    if field in PROTECTED:
++        raise RuntimeError(f"Attempt to modify protected field: {field}")
++    old = clean(row.get(field))
++    new = clean(value)
++    if old == new:
++        return False
++    changes.append(Change(clean(row.get("record_id")), clean(row.get("doi")),
++                          field, old, new, reason))
++    row[field] = new
++    return True
++
++
++def enrich(row, changes):
++    if clean(row.get("das_status")) != "FULL_STATEMENT_FOUND":
++        return False
++    text = clean(row.get("das_text"))
++    if not text:
++        return False
++
++    links = [clean(x) for x in extract_das_links(text) if clean(x)]
++    dois = canonical_dataset_dois(links)
++    changed = False
++    changed |= set_changed(row, "das_extracted_links", serialise(links),
++                           "DAS_LINK_REEXTRACTION", changes)
++    changed |= set_changed(row, "das_dataset_dois", serialise(dois),
++                           "DATASET_DOI_REEXTRACTION", changes)
++    match = compare_dataset_links(
++        clean(row.get("symplectic_associated_dataset_link")), links
++    )
++    changed |= set_changed(row, "dataset_link_match", match,
++                           "DATASET_LINK_REMATCH", changes)
++    return changed
++
++
++def main() -> int:
++    parser = argparse.ArgumentParser()
++    parser.add_argument("csv", type=Path)
++    parser.add_argument("--apply", action="store_true")
++    args = parser.parse_args()
++
++    rows, fields = read_csv(args.csv)
++    required = {"doi", "das_status", "das_text", "symplectic_associated_dataset_link"}
++    missing = required - set(fields)
++    if missing:
++        raise RuntimeError("Missing required fields: " + ", ".join(sorted(missing)))
++    for field in DERIVED:
++        if field not in fields:
++            fields.append(field)
++
++    before = snapshot(rows)
++    changes: list[Change] = []
++    changed_rows = sum(bool(enrich(row, changes)) for row in rows)
++    assert_protected(before, rows)
++
++    print(f"Rows: {len(rows)}")
++    print(f"Rows changed: {changed_rows}")
++    print(f"Field changes: {len(changes)}")
++    for c in changes:
++        print(f"{c.doi or c.record_id}: {c.field}: {c.old_value!r} -> {c.new_value!r}")
++
++    if not args.apply:
++        print("DRY RUN ONLY - original queue not modified.")
++        return 0
++    if not changes:
++        return 0
++
++    backup = args.csv.with_name(args.csv.stem + ".pre_dataset_link_backfill" + args.csv.suffix)
++    if backup.exists():
++        raise RuntimeError(f"Backup already exists: {backup}")
++    shutil.copy2(args.csv, backup)
++
++    temp = args.csv.with_name(args.csv.name + ".tmp")
++    write_csv(temp, rows, fields)
++    check_rows, _ = read_csv(temp)
++    assert_protected(before, check_rows)
++    temp.replace(args.csv)
++
++    log = args.csv.with_name(args.csv.stem + ".dataset_link_backfill_changes.csv")
++    with log.open("w", encoding="utf-8-sig", newline="") as f:
++        names = list(asdict(changes[0]).keys())
++        writer = csv.DictWriter(f, fieldnames=names)
++        writer.writeheader()
++        writer.writerows(asdict(c) for c in changes)
++
++    print(f"Backup: {backup}")
++    print(f"Change log: {log}")
++    print(f"Updated queue: {args.csv}")
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())

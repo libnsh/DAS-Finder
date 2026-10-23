@@ -162,7 +162,7 @@ def load_queue(queue_csv: str | Path) -> list[AssessmentQueueRecord]:
         reader = csv.DictReader(handle)
         if reader.fieldnames is None:
             raise ValueError(f"Assessment queue has no header: {queue_csv}")
-        legacy_optional_fields = {'undetermined_reason', 'pre_llm_das_status', 'pre_llm_das_text', 'llm_used', 'llm_model', 'llm_reason', 'llm_recommended_status', 'llm_evidence', 'llm_confidence', 'llm_error', 'final_decision_method', 'source_population', 'input_group', 'input_row_number', 'is_oa', 'oa_status', 'oa_url'}
+        legacy_optional_fields = {'undetermined_reason', 'pre_llm_das_status', 'pre_llm_das_text', 'llm_used', 'llm_model', 'llm_reason', 'llm_recommended_status', 'llm_evidence', 'llm_confidence', 'llm_error', 'final_decision_method', 'source_population', 'input_group', 'input_row_number', 'is_oa', 'oa_status', 'oa_url', 'symplectic_associated_dataset_link', 'das_extracted_links', 'das_dataset_dois', 'dataset_link_match'}
         missing = (set(QUEUE_FIELDNAMES) - legacy_optional_fields) - set(reader.fieldnames)
         if missing:
             raise ValueError("Assessment queue is missing fields: " + ", ".join(sorted(missing)))
@@ -174,6 +174,10 @@ def load_queue(queue_csv: str | Path) -> list[AssessmentQueueRecord]:
                 source_population=_clean_optional(row.get("source_population")),
                 input_group=_clean_optional(row.get("input_group")),
                 input_row_number=_parse_optional_int(row.get("input_row_number")),
+                symplectic_associated_dataset_link=_clean_optional(row.get("symplectic_associated_dataset_link")),
+                das_extracted_links=_clean_optional(row.get("das_extracted_links")),
+                das_dataset_dois=_clean_optional(row.get("das_dataset_dois")),
+                dataset_link_match=_clean_optional(row.get("dataset_link_match")),
                 doi=_clean_optional(row["doi"]),
                 title=_clean_optional(row["title"]),
                 publication_year=_parse_year(row["publication_year"]),
@@ -245,6 +249,7 @@ class BespokeDOIInput:
     title: str | None = None
     group: str | None = None
     input_row_number: int | None = None
+    associated_dataset_link: str | None = None
 
 
 def normalize_input_doi(value: str) -> str:
@@ -290,6 +295,7 @@ def parse_bespoke_doi_csv(
     doi_column: str,
     title_column: str | None = None,
     group_column: str | None = None,
+    associated_dataset_column: str | None = None,
 ) -> dict:
     text = csv_bytes.decode("utf-8-sig")
     reader = csv.DictReader(io.StringIO(text))
@@ -317,6 +323,7 @@ def parse_bespoke_doi_csv(
                 title=_clean_optional(row.get(title_column)) if title_column else None,
                 group=_clean_optional(row.get(group_column)) if group_column else None,
                 input_row_number=row_number,
+                associated_dataset_link=_clean_optional(row.get(associated_dataset_column)) if associated_dataset_column else None,
             )
         )
     return {
@@ -354,6 +361,7 @@ def build_bespoke_assessment_queue(
                 source_population=population_name,
                 input_group=item.group,
                 input_row_number=item.input_row_number,
+                symplectic_associated_dataset_link=item.associated_dataset_link,
                 doi=doi,
                 title=item.title,
                 landing_page_url=f"https://doi.org/{doi}",

@@ -68,6 +68,7 @@ def render_bespoke_queue_builder(openalex_key: str = "") -> tuple[Path | None, s
     optional_columns = [NONE, *columns]
     title_guess = _guess(columns, ["title", "article_title"])
     group_guess = _guess(columns, ["school", "group", "department", "faculty"])
+    dataset_guess = _guess(columns, ["Associated dataset [link]", "associated dataset [link]", "associated_dataset_link"])
     title_column = st.selectbox(
         "Title column (optional)",
         options=optional_columns,
@@ -77,6 +78,11 @@ def render_bespoke_queue_builder(openalex_key: str = "") -> tuple[Path | None, s
         "Group / School column (optional)",
         options=optional_columns,
         index=optional_columns.index(group_guess) if group_guess in columns else 0,
+    )
+    associated_dataset_column = st.selectbox(
+        "Associated dataset column (optional)",
+        options=optional_columns,
+        index=optional_columns.index(dataset_guess) if dataset_guess in columns else 0,
     )
     population_name = st.text_input(
         "Queue name",
@@ -89,6 +95,7 @@ def render_bespoke_queue_builder(openalex_key: str = "") -> tuple[Path | None, s
             doi_column=doi_column,
             title_column=None if title_column == NONE else title_column,
             group_column=None if group_column == NONE else group_column,
+            associated_dataset_column=None if associated_dataset_column == NONE else associated_dataset_column,
         )
     except Exception as exc:
         st.error(f"Validation failed: {exc}")

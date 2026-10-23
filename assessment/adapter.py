@@ -1,5 +1,6 @@
 """Adapter between the existing DAS Finder engine and the v5 assessment queue."""
 from __future__ import annotations
+from dataset_links import compare_dataset_links, extract_das_links
 from datetime import datetime, timezone
 from typing import Callable, Optional
 from assessment.models import AssessmentQueueRecord
