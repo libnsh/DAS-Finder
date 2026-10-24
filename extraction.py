@@ -1,4 +1,5 @@
 import io,gzip,re
+from xml.etree import ElementTree as ET
 from bs4 import BeautifulSoup
 from pypdf import PdfReader
 from models import Block,Document
@@ -32,6 +33,39 @@ def tei_document(c):
   if e.name in ("head","title"):bs.append(Block("heading",(label_at_start(t) or (t,""))[0]))
   else:bs.extend(split(t))
  return Document(bs,"tei_xml",sum(len(x.text) for x in bs))
+def jats_document(c):
+    """Convert JATS body + relevant back matter into ordered DAS Finder blocks."""
+    if c[:2]==b"\x1f\x8b":c=gzip.decompress(c)
+    root=ET.fromstring(c)
+    def local(e):return e.tag.rsplit("}",1)[-1]
+    def textof(e):return clean(" ".join(e.itertext()))
+    article=root if local(root)=="article" else next((e for e in root.iter() if local(e)=="article"),root)
+    bs=[]
+    skip={"ref-list","element-citation","mixed-citation","table-wrap","fig"}
+    def walk(parent):
+        for e in list(parent):
+            name=local(e)
+            if name in skip:continue
+            if name=="sec":
+                title=next((x for x in list(e) if local(x)=="title"),None)
+                if title is not None:
+                    t=textof(title)
+                    if t:bs.append(Block("heading",(label_at_start(t) or (t,""))[0]))
+                for child in list(e):
+                    if child is title:continue
+                    if local(child)=="p":
+                        t=textof(child)
+                        if t:bs.extend(split(t))
+                    else:walk(child)
+            elif name=="p":
+                t=textof(e)
+                if t:bs.extend(split(t))
+            elif name not in {"title"}:walk(e)
+    # Nature/Springer JATS may place Data availability in <back>, not <body>.
+    containers=[e for e in list(article) if local(e) in {"body","back"}]
+    if not containers:containers=[article]
+    for container in containers:walk(container)
+    return Document(bs,"jats_xml",sum(len(x.text) for x in bs))
 def html_document(c):
  s=BeautifulSoup(c,"lxml")
  for x in s(["script","style","nav","footer","header","aside"]):x.decompose()
@@ -71,4 +105,3 @@ def pdf_document(c):
    i+=1
   flush()
  return Document(bs,"pdf",sum(len(x.text) for x in bs))
-

@@ -3,6 +3,7 @@ from urllib.parse import quote,urlparse
 from cache_store import lookup_path,read_json,write_json
 from http_client import CLIENT
 from wiley_tdm_fallback import candidate as wiley_candidate
+from springer_oa import springer_oa_candidate
 from oa_fallbacks import unpaywall_candidates,doaj_candidates
 def host_of(u):return urlparse(u or "").netloc.lower()
 def repo(u):return any(x in (u or "").lower() for x in ["whiterose.ac.uk","repository.","eprints.","researchonline","pure."])
@@ -30,7 +31,10 @@ def epmc(d):
   return [cand(f"https://www.ebi.ac.uk/europepmc/webservices/rest/{z['pmcid']}/fullTextXML","europe_pmc","tei_xml",15,"trusted_archive") for z in (((x or {}).get("resultList") or {}).get("result") or []) if z.get("pmcid") and str(z.get("doi") or "").lower()==d]
  except Exception:return []
 def all_candidates(d,w,unpaywall_email=""):
- out=openalex(w)+epmc(d)+[cand(f"https://doi.org/{d}","doi_publisher","html",20,"publisher_vor")]
+ out=[]
+ sc=springer_oa_candidate(d)
+ if sc:sc["priority"]=14;sc["authority"]="publisher_oa";sc["repository"]=False;out.append(sc)
+ out+=openalex(w)+epmc(d)+[cand(f"https://doi.org/{d}","doi_publisher","html",20,"publisher_vor")]
  out+=unpaywall_candidates(d,unpaywall_email)+doaj_candidates(d)
  if d.startswith("10.1080/"):out.append(cand(f"https://www.tandfonline.com/doi/figure/{d}?scroll=top&needAccess=true","tandf_figures_data","html",19,"publisher_das_page"))
  if d.startswith("10.1016/") and os.getenv("ELSEVIER_API_KEY"):out.append(cand(f"https://api.elsevier.com/content/article/doi/{quote(d,safe='')}","elsevier_article_api","tei_xml",90,"publisher_vor",headers={"X-ELS-APIKey":os.environ["ELSEVIER_API_KEY"]}))
