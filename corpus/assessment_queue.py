@@ -162,7 +162,7 @@ def load_queue(queue_csv: str | Path) -> list[AssessmentQueueRecord]:
         reader = csv.DictReader(handle)
         if reader.fieldnames is None:
             raise ValueError(f"Assessment queue has no header: {queue_csv}")
-        legacy_optional_fields = {'undetermined_reason', 'pre_llm_das_status', 'pre_llm_das_text', 'llm_used', 'llm_model', 'llm_reason', 'llm_recommended_status', 'llm_evidence', 'llm_confidence', 'llm_error', 'final_decision_method', 'source_population', 'input_group', 'input_row_number', 'is_oa', 'oa_status', 'oa_url', 'symplectic_associated_dataset_link', 'das_extracted_links', 'das_dataset_dois', 'dataset_link_match'}
+        legacy_optional_fields = {'undetermined_reason', 'pre_llm_das_status', 'pre_llm_das_text', 'llm_used', 'llm_model', 'llm_reason', 'llm_recommended_status', 'llm_evidence', 'llm_confidence', 'llm_error', 'final_decision_method', 'source_population', 'input_group', 'input_row_number', 'is_oa', 'oa_status', 'oa_url', 'symplectic_associated_dataset_link', 'das_extracted_links', 'das_dataset_dois', 'dataset_link_match', 'preregistration_detected', 'preregistration_text', 'preregistration_links', 'preregistration_platform', 'preregistration_method'}
         missing = (set(QUEUE_FIELDNAMES) - legacy_optional_fields) - set(reader.fieldnames)
         if missing:
             raise ValueError("Assessment queue is missing fields: " + ", ".join(sorted(missing)))
@@ -178,6 +178,11 @@ def load_queue(queue_csv: str | Path) -> list[AssessmentQueueRecord]:
                 das_extracted_links=_clean_optional(row.get("das_extracted_links")),
                 das_dataset_dois=_clean_optional(row.get("das_dataset_dois")),
                 dataset_link_match=_clean_optional(row.get("dataset_link_match")),
+                preregistration_detected=_parse_optional_bool(row.get("preregistration_detected")),
+                preregistration_text=_clean_optional(row.get("preregistration_text")),
+                preregistration_links=_clean_optional(row.get("preregistration_links")),
+                preregistration_platform=_clean_optional(row.get("preregistration_platform")),
+                preregistration_method=_clean_optional(row.get("preregistration_method")),
                 doi=_clean_optional(row["doi"]),
                 title=_clean_optional(row["title"]),
                 publication_year=_parse_year(row["publication_year"]),

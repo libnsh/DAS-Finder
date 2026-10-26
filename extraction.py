@@ -3,7 +3,7 @@ from xml.etree import ElementTree as ET
 from bs4 import BeautifulSoup
 from pypdf import PdfReader
 from models import Block,Document
-from detection import heading_match,reconstructed_heading,stop_match,strip_prefix
+from detection import HEADINGS,heading_match,reconstructed_heading,stop_match,strip_prefix
 STOP_LABELS=["references","bibliography","peer review","peer review history","funding","acknowledgements","acknowledgments","author contributions","authors contributions","competing interests","conflict of interest","conflicts of interest","ethics statement","declarations","ethics","orcid"]
 def clean(s):return re.sub(r"\s+"," ",re.sub(r"(?<=\w)-\s+(?=[a-z])","",s or "")).strip()
 def label_at_start(t):
@@ -18,8 +18,62 @@ def label_at_start(t):
  for x in STOP_LABELS:
   if raw.lower().rstrip(":") == x:return x,""
  return None
+INLINE_SECTION_LABELS = sorted(
+    set(HEADINGS)
+    | set(STOP_LABELS)
+    | {
+        "supplementary material",
+        "funding statement",
+        "competing interest",
+        "ethical standards",
+    },
+    key=len,
+    reverse=True,
+)
+INLINE_SECTION_RE = re.compile(
+    r"(?i)(?:^|(?<=[.!?])\s+)"
+    r"(?P<label>" + "|".join(re.escape(x) for x in INLINE_SECTION_LABELS) + r")"
+    r"\s*[.:–—|]\s*"
+)
+
+
+def split_embedded_sections(t):
+    """Split publisher end-matter labels embedded in a flattened PDF paragraph.
+
+    Some PDFs expose an entire page as one physical line, for example:
+    ``... Supplementary material. ... Data availability statement. ...
+    Author contributions. ...``.  Requiring sentence-boundary punctuation and
+    a controlled label prevents generic prose from becoming a heading.
+    """
+    t = clean(t)
+    matches = list(INLINE_SECTION_RE.finditer(t))
+    if not matches:
+        return None
+
+    blocks = []
+    prefix = clean(t[: matches[0].start()])
+    if prefix:
+        blocks.append(Block("paragraph", prefix))
+
+    for index, match in enumerate(matches):
+        label = clean(match.group("label"))
+        heading = reconstructed_heading(label) or label
+        blocks.append(Block("heading", heading))
+
+        content_start = match.end()
+        content_end = matches[index + 1].start() if index + 1 < len(matches) else len(t)
+        content = clean(t[content_start:content_end])
+        if content:
+            blocks.append(Block("paragraph", content))
+
+    return blocks
+
+
 def split(t):
- t=clean(t);hit=label_at_start(t)
+ t=clean(t)
+ embedded=split_embedded_sections(t)
+ if embedded:return embedded
+ hit=label_at_start(t)
  if hit:
   h,rest=hit;return [Block("heading",h)]+([Block("paragraph",rest)] if rest else [])
  return [Block("paragraph",t)] if t else []
@@ -33,6 +87,29 @@ def tei_document(c):
   if e.name in ("head","title"):bs.append(Block("heading",(label_at_start(t) or (t,""))[0]))
   else:bs.extend(split(t))
  return Document(bs,"tei_xml",sum(len(x.text) for x in bs))
+def elsevier_document(c):
+    """Convert Elsevier full-text XML into ordered DAS Finder blocks."""
+    if c[:2]==b"\x1f\x8b":c=gzip.decompress(c)
+    root=ET.fromstring(c)
+    def local(e):return e.tag.rsplit("}",1)[-1]
+    def textof(e):return clean(" ".join(e.itertext()))
+    bs=[]
+    skip={"bibliography","reference","references","ref-list","bib-reference","figure","table"}
+    heading_names={"section-title","title"}
+    paragraph_names={"para","simple-para","note-para"}
+    def walk(parent):
+        for e in list(parent):
+            name=local(e)
+            if name in skip:continue
+            if name in heading_names:
+                t=textof(e)
+                if t:bs.append(Block("heading",(label_at_start(t) or (t,""))[0]))
+            elif name in paragraph_names:
+                t=textof(e)
+                if t:bs.extend(split(t))
+            else:walk(e)
+    walk(root)
+    return Document(bs,"elsevier_xml",sum(len(x.text) for x in bs))
 def jats_document(c):
     """Convert JATS body + relevant back matter into ordered DAS Finder blocks."""
     if c[:2]==b"\x1f\x8b":c=gzip.decompress(c)

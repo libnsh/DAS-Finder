@@ -37,7 +37,11 @@ def all_candidates(d,w,unpaywall_email=""):
  out+=openalex(w)+epmc(d)+[cand(f"https://doi.org/{d}","doi_publisher","html",20,"publisher_vor")]
  out+=unpaywall_candidates(d,unpaywall_email)+doaj_candidates(d)
  if d.startswith("10.1080/"):out.append(cand(f"https://www.tandfonline.com/doi/figure/{d}?scroll=top&needAccess=true","tandf_figures_data","html",19,"publisher_das_page"))
- if d.startswith("10.1016/") and os.getenv("ELSEVIER_API_KEY"):out.append(cand(f"https://api.elsevier.com/content/article/doi/{quote(d,safe='')}","elsevier_article_api","tei_xml",90,"publisher_vor",headers={"X-ELS-APIKey":os.environ["ELSEVIER_API_KEY"]}))
+ if d.startswith("10.1016/") and os.getenv("ELSEVIER_API_KEY"):
+  elsevier_headers={"X-ELS-APIKey":os.environ["ELSEVIER_API_KEY"]}
+  if os.getenv("ELSEVIER_INSTTOKEN"):
+   elsevier_headers["X-ELS-Insttoken"]=os.environ["ELSEVIER_INSTTOKEN"]
+  out.append(cand(f"https://api.elsevier.com/content/article/doi/{quote(d,safe='')}","elsevier_article_api","elsevier_xml",9,"publisher_vor",headers=elsevier_headers))
  wc=wiley_candidate(d)
  if wc:out.append(wc)
  seen=set();return [x for x in sorted(out,key=lambda x:x["priority"]) if not ((x["url"],x["format"]) in seen or seen.add((x["url"],x["format"])))]

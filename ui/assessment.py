@@ -30,6 +30,49 @@ def _live_das_dataframe(queue):
     return pd.DataFrame(rows)
 
 
+def _retrieval_outcomes_dataframe(queue):
+    retrieval = _status_counts(queue, "retrieval_status")
+    order = ["RETRIEVED", "RETRIEVAL_FAILED", "NO_RETRIEVABLE_SOURCE", "NOT_ATTEMPTED"]
+    rows = [{"Outcome": name, "Records": retrieval.get(name, 0)} for name in order]
+    rows += [
+        {"Outcome": name, "Records": count}
+        for name, count in sorted(retrieval.items())
+        if name not in order
+    ]
+    return pd.DataFrame(rows)
+
+
+def _availability_dataframe(queue):
+    fields = [
+        ("Openly available", "openly_available"),
+        ("Available on request", "available_on_request"),
+        ("Not publicly available", "not_publicly_available"),
+        ("Article or supplement", "contained_in_article_or_supplement"),
+        ("Supplement", "contained_in_supplement"),
+        ("Code available", "code_available"),
+        ("Other access", "other_access"),
+        ("Supplementary material detected", "supplementary_material_available"),
+    ]
+    return pd.DataFrame([
+        {
+            "Mechanism": label,
+            "Records": sum(getattr(record, field, None) is True for record in queue),
+        }
+        for label, field in fields
+    ])
+
+
+def _retrieval_sources_dataframe(queue):
+    counts = {}
+    for record in queue:
+        if record.retrieval_status == "RETRIEVED":
+            source = (record.retrieval_source or "UNKNOWN").strip() or "UNKNOWN"
+            counts[source] = counts.get(source, 0) + 1
+    return pd.DataFrame(
+        [{"Source": name, "Records": count} for name, count in counts.items()]
+    ).sort_values("Records") if counts else pd.DataFrame(columns=["Source", "Records"])
+
+
 def _undetermined_dataframe(queue):
     counts = {}
     for record in queue:
@@ -185,24 +228,71 @@ def render_assessment(
     retrieval=_status_counts(queue,"retrieval_status");das=_status_counts(queue,"das_status")
 
     st.subheader("Assessment visualisations")
-    total=len(queue);attempted=sum(r.assessment_status in {"ASSESSED","ASSESSMENT_FAILED"} for r in queue);remaining=sum(r.assessment_status=="NOT_ASSESSED" for r in queue)
-    st.markdown("#### Assessment progress");st.progress(attempted/total if total else 0.0);st.caption(f"{attempted:,} / {total:,} records attempted ({attempted/total:.1%}); {remaining:,} not yet assessed." if total else "No records.")
-    v1,v2=st.columns(2)
-    with v1:
-        st.markdown("#### DAS outcomes");st.bar_chart(_live_das_dataframe(queue).set_index("Status"),horizontal=True,height=330)
-    with v2:
-        st.markdown("#### Retrieval outcomes");order=["RETRIEVED","RETRIEVAL_FAILED","NO_RETRIEVABLE_SOURCE","NOT_ATTEMPTED"];rows=[{"Outcome":n,"Records":retrieval.get(n,0)} for n in order]+[{"Outcome":n,"Records":c} for n,c in retrieval.items() if n not in order];st.bar_chart(pd.DataFrame(rows).set_index("Outcome"),horizontal=True,height=330)
-    v3,v4=st.columns(2)
-    with v3:
-        st.markdown("#### Availability mechanisms");fields=[("Openly available","openly_available"),("Available on request","available_on_request"),("Not publicly available","not_publicly_available"),("Article or supplement","contained_in_article_or_supplement"),("Supplement","contained_in_supplement"),("Code available","code_available"),("Other access","other_access"),("Supplementary material detected","supplementary_material_available")];df=pd.DataFrame([{"Mechanism":label,"Records":sum(getattr(r,field,None) is True for r in queue)} for label,field in fields]).set_index("Mechanism");st.bar_chart(df,horizontal=True,height=360);st.caption("Availability categories can overlap; bars are counts of records with each flag set to True.")
-    with v4:
-        st.markdown("#### Retrieval sources");counts={}
-        for r in queue:
-            if r.retrieval_status=="RETRIEVED":
-                src=(r.retrieval_source or "UNKNOWN").strip() or "UNKNOWN";counts[src]=counts.get(src,0)+1
-        if counts: st.bar_chart(pd.DataFrame([{"Source":n,"Records":c} for n,c in counts.items()]).sort_values("Records").set_index("Source"),horizontal=True,height=360)
-        else: st.info("No successful retrieval sources recorded yet.")
+    progress_placeholder = st.empty()
+    charts_placeholder = st.empty()
 
+    def render_assessment_visuals(current_queue):
+        total = len(current_queue)
+        attempted = sum(
+            record.assessment_status in {"ASSESSED", "ASSESSMENT_FAILED"}
+            for record in current_queue
+        )
+        remaining = sum(
+            record.assessment_status == "NOT_ASSESSED"
+            for record in current_queue
+        )
+
+        with progress_placeholder.container():
+            st.markdown("#### Assessment progress")
+            st.progress(attempted / total if total else 0.0)
+            st.caption(
+                f"{attempted:,} / {total:,} records attempted "
+                f"({attempted / total:.1%}); {remaining:,} not yet assessed."
+                if total else "No records."
+            )
+
+        with charts_placeholder.container():
+            v1, v2 = st.columns(2)
+            with v1:
+                st.markdown("#### DAS outcomes")
+                st.bar_chart(
+                    _live_das_dataframe(current_queue).set_index("Status"),
+                    horizontal=True,
+                    height=330,
+                )
+            with v2:
+                st.markdown("#### Retrieval outcomes")
+                st.bar_chart(
+                    _retrieval_outcomes_dataframe(current_queue).set_index("Outcome"),
+                    horizontal=True,
+                    height=330,
+                )
+
+            v3, v4 = st.columns(2)
+            with v3:
+                st.markdown("#### Availability mechanisms")
+                st.bar_chart(
+                    _availability_dataframe(current_queue).set_index("Mechanism"),
+                    horizontal=True,
+                    height=360,
+                )
+                st.caption(
+                    "Availability categories can overlap; bars are counts of "
+                    "records with each flag set to True."
+                )
+            with v4:
+                st.markdown("#### Retrieval sources")
+                source_df = _retrieval_sources_dataframe(current_queue)
+                if source_df.empty:
+                    st.info("No successful retrieval sources recorded yet.")
+                else:
+                    st.bar_chart(
+                        source_df.set_index("Source"),
+                        horizontal=True,
+                        height=360,
+                    )
+
+    render_assessment_visuals(queue)
     undetermined_df = _undetermined_dataframe(queue)
     st.markdown("#### UNDETERMINED breakdown")
     if undetermined_df.empty:
@@ -403,18 +493,47 @@ def render_assessment(
         st.success(f"Retrieval retry complete: {result.get('processed_this_run',0)} records processed.");st.json(result);st.rerun()
 
     st.subheader("Batch assessment");st.caption("Each completed article is persisted before the next starts.")
-    live_progress=st.empty();live_status=st.empty();live_undetermined=st.empty();retry_failed=st.checkbox("Include assessment failures",value=False)
+    live_progress = st.empty()
+    live_status = st.empty()
+    live_undetermined = st.empty()
+    retry_failed = st.checkbox("Include assessment failures", value=False)
     remaining=sum(r.assessment_status=="NOT_ASSESSED" for r in queue);st.info(f"{remaining:,} records are currently NOT_ASSESSED. Run remaining processes only this population.")
     b1,b2,b3=st.columns(3);run10=b1.button("Run next 10");run100=b2.button("Run next 100");run_remaining=b3.button(f"Run remaining ({remaining:,})",disabled=remaining==0,type="primary")
     if run10 or run100 or run_remaining:
         limit=10 if run10 else 100 if run100 else None;status_box=st.empty()
-        def after_record(current_queue,completed_record,completed,selected_total):
-            now_attempted=sum(r.assessment_status in {"ASSESSED","ASSESSMENT_FAILED"} for r in current_queue);population=len(current_queue)
-            live_progress.progress(now_attempted/population if population else 0.0,text=f"Batch: {completed:,}/{selected_total:,} | Corpus: {now_attempted:,}/{population:,} attempted | Latest: {completed_record.doi or completed_record.openalex_id}")
-            live_status.dataframe(_live_das_dataframe(current_queue),hide_index=True,use_container_width=True)
+        def after_record(current_queue, completed_record, completed, selected_total):
+            now_attempted = sum(
+                record.assessment_status in {"ASSESSED", "ASSESSMENT_FAILED"}
+                for record in current_queue
+            )
+            population = len(current_queue)
+            live_progress.progress(
+                now_attempted / population if population else 0.0,
+                text=(
+                    f"Batch: {completed:,}/{selected_total:,} | "
+                    f"Corpus: {now_attempted:,}/{population:,} attempted | "
+                    f"Latest: {completed_record.doi or completed_record.openalex_id}"
+                ),
+            )
+            live_status.dataframe(
+                _live_das_dataframe(current_queue),
+                hide_index=True,
+                use_container_width=True,
+            )
             current_undetermined = _undetermined_dataframe(current_queue)
-            if not current_undetermined.empty:
-                live_undetermined.dataframe(current_undetermined,hide_index=True,use_container_width=True)
+            if current_undetermined.empty:
+                live_undetermined.empty()
+            else:
+                live_undetermined.dataframe(
+                    current_undetermined,
+                    hide_index=True,
+                    use_container_width=True,
+                )
+
+            # Redraw the headline progress and all four charts from the updated
+            # in-memory queue. No st.rerun() is used during the active batch.
+            render_assessment_visuals(current_queue)
+
         with st.spinner("Assessing queue records..."):
             result=run_batch(queue_path,process_one,limit=limit,email=email,key=key,retry_failed=retry_failed,progress=lambda m:status_box.code(m),after_record=after_record,detector_version="v5-alpha-dashboard")
         st.success(f"Batch complete: {result.get('processed_this_run',0)} records processed.");st.json(result);st.rerun()

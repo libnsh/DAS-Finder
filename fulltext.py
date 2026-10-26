@@ -2,14 +2,14 @@ import requests
 from bs4 import BeautifulSoup
 from urllib.parse import urljoin
 from cache_store import content_path
-from extraction import pdf_document, tei_document, jats_document, html_document
+from extraction import pdf_document, tei_document, jats_document, elsevier_document, html_document
 from http_client import CLIENT, DEFAULT_TIMEOUT
 H={'User-Agent':'DASFinder/4.0-experimental','Accept':'text/html,application/xml,application/pdf;q=.9,*/*;q=.5'}
 SUPPLEMENT_TERMS=('data supplement','supplementary data','supporting data')
 def supplement_evidence(data,fmt,base_url=''):
- if fmt not in {'html','tei_xml','jats_xml'}:return False,[],[]
+ if fmt not in {'html','tei_xml','jats_xml','elsevier_xml'}:return False,[],[]
  try:
-  parser='xml' if fmt in {'tei_xml','jats_xml'} else 'lxml';soup=BeautifulSoup(data,parser);links,labels=[],[]
+  parser='xml' if fmt in {'tei_xml','jats_xml','elsevier_xml'} else 'lxml';soup=BeautifulSoup(data,parser);links,labels=[],[]
   for a in soup.find_all('a',href=True):
    label=' '.join(a.stripped_strings).strip();parent_text=a.parent.get_text(' ',strip=True) if a.parent else label;context=' '.join(parent_text.split());searchable=f'{label} {context}'.lower()
    if any(term in searchable for term in SUPPLEMENT_TERMS):
@@ -29,9 +29,9 @@ def retrieve_source(c,key=''):
   if data[:4]==b'%PDF':fmt='pdf'
   elif data[:2]==b'\x1f\x8b' or data.lstrip().startswith(b'<?xml'):
    # Respect an explicit JATS candidate; otherwise retain legacy TEI handling.
-   fmt='jats_xml' if c.get('format')=='jats_xml' else 'tei_xml'
+   fmt=c.get('format') if c.get('format') in {'jats_xml','elsevier_xml'} else 'tei_xml'
   supp,supp_links,supp_labels=supplement_evidence(data,fmt,base['url']);base.update(supplementary_material_available=supp,supplementary_material_links=supp_links,supplementary_material_labels=supp_labels)
-  doc=pdf_document(data) if fmt=='pdf' else jats_document(data) if fmt=='jats_xml' else tei_document(data) if fmt=='tei_xml' else html_document(data)
+  doc=pdf_document(data) if fmt=='pdf' else jats_document(data) if fmt=='jats_xml' else elsevier_document(data) if fmt=='elsevier_xml' else tei_document(data) if fmt=='tei_xml' else html_document(data)
   if doc.raw_characters<500:raise ValueError('too little structured text')
   base.update(document=doc,format=fmt,article_like=True,fulltext_complete=True);return base
  except requests.exceptions.Timeout as exc:base.update(error=f'{type(exc).__name__}: {exc}',failure_class='RETRIEVAL_TIMEOUT');return base

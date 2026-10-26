@@ -9,6 +9,7 @@ from models import Result
 from openalex_client import get_work, normalize_doi
 from retrieval import all_candidates, authoritative_negative
 from statement_classifier import classify
+from preregistration import detect_preregistration
 
 NON_AUTHORITATIVE_AUTHORITIES = {
     "discovery", "repository_copy", "trusted_archive",
@@ -57,6 +58,19 @@ def _prepare_candidates(candidates):
 # Kept as a compatibility alias for the existing focused tests.
 def _dedupe_candidates(candidates):
     return _prepare_candidates(candidates)
+
+def apply_preregistration_detection(result, document):
+    """Populate preregistration evidence independently of DAS classification."""
+    if document is None:
+        return result
+    article_text="\n".join(block.text for block in document.blocks if getattr(block,"text",None))
+    evidence=detect_preregistration(article_text)
+    result.preregistration_detected=bool(evidence.detected)
+    result.preregistration_text=evidence.text or ""
+    result.preregistration_links=" | ".join(evidence.links) if evidence.links else ""
+    result.preregistration_platform=evidence.platform or ""
+    result.preregistration_method=evidence.method or ""
+    return result
 
 def process_one(raw, key="", force=False, progress=None, email=""):
     doi = normalize_doi(raw)
@@ -115,6 +129,7 @@ def process_one(raw, key="", force=False, progress=None, email=""):
     rank={"FULL_STATEMENT_FOUND":3,"POSSIBLE_STATEMENT":2,"NO_STATEMENT_FOUND":1}
     _,analysis,detection,candidate=max(usable,key=lambda item:(rank[item[2].status],bool(item[2].heading),bool(item[1].get("authoritative_negative")),-item[0]))
     document=analysis["document"];result.fulltext_available=True;result.fulltext_source=analysis["source"];result.fulltext_format=analysis["format"];result.retrieval_url=analysis["url"];result.text_characters=document.raw_characters
+    apply_preregistration_detection(result,document)
     result.extracted_text_preview="\n\n".join(("# " if block.kind=="heading" else "")+block.text for block in document.blocks)[:12000]
     mapping={"statement_status":"status","statement_found":"found","statement_heading":"heading","statement_text":"text","detection_method":"method","candidate_count":"candidate_count","heading_candidates":"heading_candidates","fallback_candidates":"fallback_candidates","rejected_candidates":"rejected_candidates","rejection_reason":"rejection_reason","contains_data_availability_phrase":"contains_data_availability_phrase"}
     for rk,dk in mapping.items():setattr(result,rk,getattr(detection,dk))

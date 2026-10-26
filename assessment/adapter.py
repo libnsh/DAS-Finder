@@ -1,12 +1,14 @@
 """Adapter between the existing DAS Finder engine and the v5 assessment queue."""
 from __future__ import annotations
-from dataset_links import compare_dataset_links, extract_das_links
+
+from dataset_links import compare_dataset_links, extract_das_links, normalize_dataset_identifier
 from datetime import datetime, timezone
 from typing import Callable, Optional
 from assessment.models import AssessmentQueueRecord
 from assessment.status import ASSESSED, ASSESSMENT_FAILED, IN_PROGRESS, RETRIEVED, RETRIEVAL_FAILED, NO_RETRIEVABLE_SOURCE, FULL_STATEMENT_FOUND, POSSIBLE_STATEMENT, NO_STATEMENT_FOUND, DAS_UNDETERMINED
 
 ADAPTER_VERSION = "5.0-alpha"
+
 def _now(): return datetime.now(timezone.utc).isoformat()
 def _clean(v):
     if v is None:return None
@@ -17,7 +19,7 @@ def _append_note(old,new):
     return new if not old else f"{old} | {new}"
 
 def reset_result_fields(r):
-    for name in ('retrieval_source','retrieval_url','das_heading','das_text','undetermined_reason','openly_available','available_on_request','not_publicly_available','contained_in_article_or_supplement','contained_in_supplement','code_available','other_access','supplementary_material_available','supplementary_material_links','supplementary_material_labels','last_error','assessed_at','detector_version','pre_llm_das_status','pre_llm_das_text','llm_model','llm_reason','llm_recommended_status','llm_evidence','llm_confidence','llm_error'):
+    for name in ('retrieval_source','retrieval_url','das_heading','das_text','undetermined_reason','openly_available','available_on_request','not_publicly_available','contained_in_article_or_supplement','contained_in_supplement','code_available','other_access','supplementary_material_available','supplementary_material_links','supplementary_material_labels','das_extracted_links','das_dataset_dois','dataset_link_match','preregistration_detected','preregistration_text','preregistration_links','preregistration_platform','preregistration_method','last_error','assessed_at','detector_version','pre_llm_das_status','pre_llm_das_text','llm_model','llm_reason','llm_recommended_status','llm_evidence','llm_confidence','llm_error'):
         setattr(r,name,None)
     r.llm_used=False
     r.final_decision_method="deterministic"
@@ -60,6 +62,13 @@ def apply_engine_result(r,x,detector_version):
     engine_oa_url=_clean(getattr(x,'oa_url',None))
     if engine_oa_status:r.oa_status=engine_oa_status
     if engine_oa_url:r.oa_url=engine_oa_url
+    engine_preregistration_detected=getattr(x,'preregistration_detected',None)
+    if engine_preregistration_detected is not None:
+        r.preregistration_detected=bool(engine_preregistration_detected)
+    r.preregistration_text=_clean(getattr(x,'preregistration_text',None))
+    r.preregistration_links=_clean(getattr(x,'preregistration_links',None))
+    r.preregistration_platform=_clean(getattr(x,'preregistration_platform',None))
+    r.preregistration_method=_clean(getattr(x,'preregistration_method',None))
     r.retrieval_status=map_retrieval_status(x)
     r.retrieval_source=_clean(getattr(x,'fulltext_source',None))
     r.retrieval_url=_clean(getattr(x,'retrieval_url',None))
@@ -67,18 +76,12 @@ def apply_engine_result(r,x,detector_version):
     statement_status=_clean(getattr(x,'statement_status',None)) or ''
     processing_status=_clean(getattr(x,'processing_status',None)) or ''
     if r.das_status == DAS_UNDETERMINED:
-        if statement_status == 'VOR_NOT_VERIFIED':
-            r.undetermined_reason = 'VOR_NOT_VERIFIED'
-        elif r.retrieval_status == RETRIEVAL_FAILED:
-            r.undetermined_reason = 'RETRIEVAL_FAILED'
-        elif r.retrieval_status == NO_RETRIEVABLE_SOURCE:
-            r.undetermined_reason = 'NO_RETRIEVABLE_SOURCE'
-        elif processing_status != 'COMPLETE':
-            r.undetermined_reason = 'OTHER_INCOMPLETE_PROCESSING'
-        else:
-            r.undetermined_reason = 'OTHER_INSUFFICIENT_EVIDENCE'
-    else:
-        r.undetermined_reason = None
+        if statement_status == 'VOR_NOT_VERIFIED':r.undetermined_reason='VOR_NOT_VERIFIED'
+        elif r.retrieval_status == RETRIEVAL_FAILED:r.undetermined_reason='RETRIEVAL_FAILED'
+        elif r.retrieval_status == NO_RETRIEVABLE_SOURCE:r.undetermined_reason='NO_RETRIEVABLE_SOURCE'
+        elif processing_status != 'COMPLETE':r.undetermined_reason='OTHER_INCOMPLETE_PROCESSING'
+        else:r.undetermined_reason='OTHER_INSUFFICIENT_EVIDENCE'
+    else:r.undetermined_reason=None
     r.das_heading=_clean(getattr(x,'statement_heading',None))
     r.das_text=_clean(getattr(x,'statement_text',None))
     r.supplementary_material_available=bool(getattr(x,'supplementary_material_available',False))
@@ -93,6 +96,18 @@ def apply_engine_result(r,x,detector_version):
         r.openly_available=r.available_on_request=r.not_publicly_available=None
         r.contained_in_article_or_supplement=r.contained_in_supplement=None
         r.code_available=r.other_access=None
+
+    # Derived link evidence is calculated only from a validated full statement.
+    extracted_links = extract_das_links(r.das_text or "") if r.das_status == FULL_STATEMENT_FOUND else []
+    r.das_extracted_links = " | ".join(extracted_links) or None
+    dataset_dois=[]
+    for value in extracted_links:
+        normalized=normalize_dataset_identifier(value)
+        if normalized.startswith("10.") and normalized not in dataset_dois:
+            dataset_dois.append(normalized)
+    r.das_dataset_dois = " | ".join(dataset_dois) or None
+    r.dataset_link_match = compare_dataset_links(r.symplectic_associated_dataset_link or "", extracted_links)
+
     r.assessment_status=ASSESSED;r.assessed_at=_now();r.detector_version=detector_version;r.notes=_append_note(r.notes,getattr(x,'notes',None));return r
 
 def apply_exception(r,exc,detector_version):

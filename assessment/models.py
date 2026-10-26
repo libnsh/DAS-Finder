@@ -16,6 +16,11 @@ class AssessmentQueueRecord:
     das_extracted_links: Optional[str] = None
     das_dataset_dois: Optional[str] = None
     dataset_link_match: Optional[str] = None
+    preregistration_detected: Optional[bool] = None
+    preregistration_text: Optional[str] = None
+    preregistration_links: Optional[str] = None
+    preregistration_platform: Optional[str] = None
+    preregistration_method: Optional[str] = None
     doi: Optional[str] = None
     title: Optional[str] = None
     publication_year: Optional[int] = None
