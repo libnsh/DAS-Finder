@@ -8,6 +8,11 @@ from ui.corpus import render_corpus_builder
 from ui.assessment import render_assessment
 from ui.bespoke_queue import render_bespoke_queue_builder
 from corpus.assessment_queue import load_queue
+from local_pdf_ingest import scan_pdf_folder, activate_matches
+from assessment.runner import run_one
+from pipeline import process_one
+import shutil
+from datetime import datetime, timezone
 
 
 
@@ -57,6 +62,80 @@ def render_open_practices(queue_path):
             })
         st.markdown("#### Detected preregistration evidence")
         st.dataframe(rows, hide_index=True, use_container_width=True)
+
+
+
+def render_local_pdf_ingestion(queue_path, *, openalex_key=""):
+    """Scan a local/OneDrive-synced folder and force-run exact DOI matches."""
+    queue_path = Path(queue_path)
+    if not queue_path.exists():
+        return
+    st.divider()
+    st.subheader("Local PDF intake")
+    st.caption(
+        "Batch-ingest locally available publisher PDFs. Matching is exact DOI only; "
+        "unmatched, ambiguous and duplicate files are never assessed automatically."
+    )
+    widget_key = str(queue_path.resolve()).replace("\\", "_").replace(":", "_")
+    folder = st.text_input(
+        "PDF folder",
+        value=os.getenv("LOCAL_PDF_FOLDER", ""),
+        help="A local directory, including a OneDrive folder synced to this computer.",
+        key=f"local_pdf_folder_{widget_key}",
+    ).strip()
+    recursive = st.checkbox("Include subfolders", value=False, key=f"local_pdf_recursive_{widget_key}")
+    state_key = f"local_pdf_scan_{widget_key}"
+    if st.button("Scan PDF folder", disabled=not folder, key=f"local_pdf_scan_button_{widget_key}"):
+        try:
+            queue = load_queue(queue_path)
+            matches = scan_pdf_folder(folder, [r.doi for r in queue if r.doi], recursive=recursive)
+            activate_matches(matches, folder)
+            st.session_state[state_key] = [m.row() for m in matches]
+        except Exception as exc:
+            st.error(f"PDF scan failed: {type(exc).__name__}: {exc}")
+
+    rows = st.session_state.get(state_key, [])
+    if not rows:
+        return
+    # Reactivate the exact mapping on every Streamlit rerun.
+    from local_pdf_ingest import PdfMatch
+    matches = [PdfMatch(**row) for row in rows]
+    index = activate_matches(matches, folder)
+    counts = {name: sum(m.status == name for m in matches) for name in ("MATCHED", "UNMATCHED", "AMBIGUOUS", "DUPLICATE")}
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Matched", counts["MATCHED"])
+    c2.metric("Unmatched", counts["UNMATCHED"])
+    c3.metric("Ambiguous", counts["AMBIGUOUS"])
+    c4.metric("Duplicate", counts["DUPLICATE"])
+    st.dataframe([m.row() for m in matches], hide_index=True, use_container_width=True)
+
+    if st.button("Force-assess matched PDFs", disabled=not index, key=f"local_pdf_run_{widget_key}"):
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        backup_path = queue_path.with_name(f"{queue_path.stem}.before_local_pdf_{stamp}{queue_path.suffix}")
+        shutil.copy2(queue_path, backup_path)
+        progress_bar = st.progress(0)
+        status = st.empty()
+        failures = []
+        dois = list(index)
+        for position, doi in enumerate(dois, start=1):
+            status.write(f"{position}/{len(dois)} {doi}")
+            try:
+                run_one(
+                    queue_path,
+                    process_one,
+                    doi=doi,
+                    key=openalex_key,
+                    email="N.Sheppard@leeds.ac.uk",
+                    force=True,
+                )
+            except Exception as exc:
+                failures.append(f"{doi}: {type(exc).__name__}: {exc}")
+            progress_bar.progress(position / len(dois))
+        if failures:
+            st.warning("Completed with failures:\n" + "\n".join(failures))
+        else:
+            st.success(f"Assessed {len(dois)} matched PDFs. Backup: {backup_path.name}")
+        st.rerun()
 
 st.set_page_config(page_title=f"{APP_NAME} {APP_VERSION}", layout="wide")
 st.title(f"{APP_NAME} {APP_VERSION}")
@@ -180,6 +259,7 @@ if population_mode == "Annual Leeds corpus":
         queue_path=annual_queue,
         population_label=f"Annual Leeds corpus {int(year)}",
     )
+    render_local_pdf_ingestion(annual_queue, openalex_key=openalex_key)
     render_open_practices(annual_queue)
 else:
     queue_path, population_label = render_bespoke_queue_builder(
@@ -194,4 +274,5 @@ else:
             queue_path=queue_path,
             population_label=population_label,
         )
+        render_local_pdf_ingestion(queue_path, openalex_key=openalex_key)
         render_open_practices(queue_path)

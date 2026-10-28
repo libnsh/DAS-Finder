@@ -3,6 +3,7 @@ from urllib.parse import quote,urlparse
 from cache_store import lookup_path,read_json,write_json
 from http_client import CLIENT
 from wiley_tdm_fallback import candidate as wiley_candidate
+from local_pdf_ingest import local_pdf_candidate
 from springer_oa import springer_oa_candidate
 from oa_fallbacks import unpaywall_candidates,doaj_candidates
 def host_of(u):return urlparse(u or "").netloc.lower()
@@ -32,6 +33,8 @@ def epmc(d):
  except Exception:return []
 def all_candidates(d,w,unpaywall_email=""):
  out=[]
+ lc=local_pdf_candidate(d)
+ if lc:out.append(lc)
  sc=springer_oa_candidate(d)
  if sc:sc["priority"]=14;sc["authority"]="publisher_oa";sc["repository"]=False;out.append(sc)
  out+=openalex(w)+epmc(d)+[cand(f"https://doi.org/{d}","doi_publisher","html",20,"publisher_vor")]

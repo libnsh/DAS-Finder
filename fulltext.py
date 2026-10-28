@@ -1,6 +1,7 @@
 import requests
+from pathlib import Path
 from bs4 import BeautifulSoup
-from urllib.parse import urljoin
+from urllib.parse import urljoin, unquote, urlparse
 from cache_store import content_path
 from extraction import pdf_document, tei_document, jats_document, elsevier_document, html_document
 from http_client import CLIENT, DEFAULT_TIMEOUT
@@ -21,7 +22,11 @@ def supplement_evidence(data,fmt,base_url=''):
 def retrieve_source(c,key=''):
  url=c['url'];fmt=c['format'];p=content_path(url,fmt);hit=p.exists();base={'document':None,'source':c['source'],'format':fmt,'url':c.get('provenance_url') or url,'error':'','http_status':None,'failure_class':'','cache_hit':hit,'article_like':False,'fulltext_complete':False,'supplementary_material_available':False,'supplementary_material_links':[],'supplementary_material_labels':[]}
  try:
-  if hit:data=p.read_bytes()
+  if c.get('source')=='local_pdf':
+   local_path=Path(unquote(urlparse(url).path).lstrip("/"))
+   if not local_path.exists():raise FileNotFoundError(local_path)
+   data=local_path.read_bytes();hit=False;base['cache_hit']=False;base['url']=url
+  elif hit:data=p.read_bytes()
   else:
    h=dict(H);h.update(c.get('headers') or {});params={'api_key':key} if key and 'content.openalex.org' in url else None
    r=CLIENT.get(url,headers=h,params=params,timeout=DEFAULT_TIMEOUT,allow_redirects=True);data=r.content;base['url']=c.get('provenance_url') or r.url
@@ -40,3 +45,4 @@ def retrieve_source(c,key=''):
   status=exc.response.status_code if exc.response is not None else None;base.update(error=str(exc),http_status=status,failure_class={403:'PUBLISHER_BLOCKED_403',404:'LOCATION_NOT_FOUND_404',429:'RATE_LIMITED'}.get(status,'HTTP_RETRIEVAL_ERROR'));return base
  except requests.exceptions.RequestException as exc:base.update(error=f'{type(exc).__name__}: {exc}',failure_class='HTTP_RETRIEVAL_ERROR');return base
  except Exception as exc:base.update(error=f'{type(exc).__name__}: {exc}',failure_class='CONTENT_RETRIEVAL_FAILED');return base
+
