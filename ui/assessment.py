@@ -14,6 +14,15 @@ from assessment.status import RETRIEVAL_FAILED
 from corpus.assessment_queue import load_queue
 
 
+
+def _retrieval_source_label(value):
+    """Friendly dashboard label; stored queue values remain unchanged."""
+    labels = {
+        "local_pdf": "Local publisher PDF (VoR)",
+    }
+    key = str(value or "unknown").strip() or "unknown"
+    return labels.get(key, key)
+
 def _status_counts(queue, field):
     counts = {}
     for record in queue:
