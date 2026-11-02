@@ -19,6 +19,34 @@ def supplement_evidence(data,fmt,base_url=''):
     if label and label not in labels:labels.append(label)
   return bool(links or labels),links,labels
  except Exception:return False,[],[]
+
+
+# Strong indicators that an HTML representation is an access/article shell
+# rather than the substantive full text. Requiring multiple markers avoids
+# treating a single generic phrase as conclusive.
+ACCESS_SHELL_MARKERS = (
+    "click the button below for the full-text content",
+    "loading institutional access options",
+    "access options",
+    "view purchase options",
+    "access personal subscriptions",
+)
+
+
+def _fulltext_complete(document):
+    """Conservatively reject obvious publisher access shells.
+
+    Do not use a simple character-count threshold: legitimate articles may be
+    short. A representation is considered incomplete when at least two strong
+    access-shell markers occur in the extracted text.
+    """
+    text = "\n".join(
+        str(getattr(block, "text", "") or "")
+        for block in getattr(document, "blocks", [])
+    ).lower()
+    marker_count = sum(marker in text for marker in ACCESS_SHELL_MARKERS)
+    return marker_count < 2
+
 def retrieve_source(c,key=''):
  url=c['url'];fmt=c['format'];p=content_path(url,fmt);hit=p.exists();base={'document':None,'source':c['source'],'format':fmt,'url':c.get('provenance_url') or url,'error':'','http_status':None,'failure_class':'','cache_hit':hit,'article_like':False,'fulltext_complete':False,'supplementary_material_available':False,'supplementary_material_links':[],'supplementary_material_labels':[]}
  try:
@@ -38,7 +66,7 @@ def retrieve_source(c,key=''):
   supp,supp_links,supp_labels=supplement_evidence(data,fmt,base['url']);base.update(supplementary_material_available=supp,supplementary_material_links=supp_links,supplementary_material_labels=supp_labels)
   doc=pdf_document(data) if fmt=='pdf' else jats_document(data) if fmt=='jats_xml' else elsevier_document(data) if fmt=='elsevier_xml' else tei_document(data) if fmt=='tei_xml' else html_document(data)
   if doc.raw_characters<500:raise ValueError('too little structured text')
-  base.update(document=doc,format=fmt,article_like=True,fulltext_complete=True);return base
+  base.update(document=doc,format=fmt,article_like=True,fulltext_complete=_fulltext_complete(doc));return base
  except requests.exceptions.Timeout as exc:base.update(error=f'{type(exc).__name__}: {exc}',failure_class='RETRIEVAL_TIMEOUT');return base
  except requests.exceptions.ConnectionError as exc:base.update(error=f'{type(exc).__name__}: {exc}',failure_class='CONNECTION_FAILED');return base
  except requests.HTTPError as exc:

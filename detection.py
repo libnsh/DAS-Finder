@@ -9,6 +9,7 @@ HEADINGS = [
     "data availability statement",
     "research data",
     "data availability",
+    "data accessibility",
     "data access statement",
     "availability of data and materials",
     "availability of data",
@@ -125,7 +126,7 @@ def nature_online_content_pointer(s):
 
 def priority(h):
     h = canon(h)
-    if h in {"data availability", "data availability statement", "data sharing"}:
+    if h in {"data availability", "data availability statement", "data accessibility", "data sharing"}:
         return 100
     if "data and code" in h or "code and data" in h:
         return 95
@@ -161,7 +162,7 @@ def detect(doc):
         text = block.text or ""
         phrase |= bool(
             re.search(
-                r"(?i)data availability|availability statement|availability of data|data sharing|data access",
+                r"(?i)data availability|data accessibility|availability statement|availability of data|data sharing|data access",
                 text,
             )
         )
