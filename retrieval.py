@@ -39,7 +39,9 @@ def all_candidates(d,w,unpaywall_email=""):
  if sc:sc["priority"]=14;sc["authority"]="publisher_oa";sc["repository"]=False;out.append(sc)
  out+=openalex(w)+epmc(d)+[cand(f"https://doi.org/{d}","doi_publisher","html",20,"publisher_vor")]
  out+=unpaywall_candidates(d,unpaywall_email)+doaj_candidates(d)
- if d.startswith("10.1080/"):out.append(cand(f"https://www.tandfonline.com/doi/figure/{d}?scroll=top&needAccess=true","tandf_figures_data","html",19,"publisher_das_page"))
+ if d.startswith("10.1080/"):
+  out.append(cand(f"https://www.tandfonline.com/doi/full-xml/{d}","tandf_tdm_xml","jats_xml",8,"publisher_vor"))
+  out.append(cand(f"https://www.tandfonline.com/doi/figure/{d}?scroll=top&needAccess=true","tandf_figures_data","html",19,"publisher_das_page"))
  if d.startswith("10.1016/") and os.getenv("ELSEVIER_API_KEY"):
   elsevier_headers={"X-ELS-APIKey":os.environ["ELSEVIER_API_KEY"]}
   if os.getenv("ELSEVIER_INSTTOKEN"):
