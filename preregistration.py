@@ -151,6 +151,14 @@ def detect_preregistration(text: str, *, context_sentences: int = 1) -> Preregis
 REGISTRATION_HEADING_RE=re.compile(r"\b(?:protocol\s+(?:and|&)\s+registration|registration\s+(?:and|&)\s+protocol|trial registration|study registration|review registration|protocol registration|pre[- ]?registration|registration)\b",re.I)
 PROSPECTIVE_REGISTRATION_RE=re.compile(r"\b(?:was|were|is|are|has been|have been)?\s*prospectively\s+registered\b|\bregistered\s+prospectively\b",re.I)
 RETROSPECTIVE_REGISTRATION_RE=re.compile(r"\b(?:was|were|is|are|has been|have been)?\s*retrospectively\s+registered\b|\bregistered\s+retrospectively\b",re.I)
+REGISTERED_REGISTRY_RE=re.compile(
+    r"\bregistered\s+(?:at|with|on|in)\s+(?:ClinicalTrials\.gov|PROSPERO|ISRCTN|OSF Registr(?:y|ies)|ANZCTR|UMIN(?:-CTR)?|DRKS|ChiCTR)\b",
+    re.I,
+)
+PRE_RECRUITMENT_TIMING_RE=re.compile(
+    r"\b(?:before|prior to)\s+(?:initiating\s+|starting\s+|commencing\s+)?(?:the\s+)?(?:participant\s+)?(?:recruitment|enrolment|enrollment)\b",
+    re.I,
+)
 GENERIC_REGISTRATION_RE=re.compile(r"\b(?:study|trial|review|protocol|analysis plan|research)?\s*(?:was|were|is|are|has been|have been)\s+registered\b|\bregistration\s+(?:number|no\.?|identifier|id)\b",re.I)
 PROTOCOL_PUBLISHED_RE=re.compile(r"\b(?:study|review|trial)?\s*protocol\s+(?:was|is|has been|had been)\s+(?:previously\s+)?published\b|\bpublished\s+protocol\b",re.I)
 PROTOCOL_AVAILABLE_RE=re.compile(r"\b(?:study|review|trial)?\s*protocol\s+(?:is|was|can be|may be)\s+(?:publicly\s+)?(?:available|accessible|found|accessed)\b",re.I)
@@ -167,23 +175,45 @@ def _reg_id(text):
  return None
 def _reg_type(text):
  if re.search(r"\bsystematic review\b|\bmeta-analysis\b",text,re.I): return RegistrationType.SYSTEMATIC_REVIEW
- if re.search(r"\bclinical trial\b|\brandomi[sz]ed (?:controlled )?trial\b",text,re.I): return RegistrationType.CLINICAL_TRIAL
+ if re.search(r"\bclinical trial\b|\brandomi[sz]ed (?:controlled )?trial\b|\btrial\b",text,re.I): return RegistrationType.CLINICAL_TRIAL
  if re.search(r"\banalysis plan\b",text,re.I): return RegistrationType.ANALYSIS_PLAN
  if re.search(r"\bstudy\b",text,re.I): return RegistrationType.STUDY
  return RegistrationType.UNKNOWN
+
+
+def _registration_match_text(text):
+    """Repair narrowly demonstrated PDF fragmentation for matching only."""
+    value = _clean(text)
+    # Wiley/PDF extraction observed for ClinicalTrials.gov.
+    value = re.sub(
+        r"(?i)Clini\s+calTr\s+ials\.\s+gov",
+        "ClinicalTrials.gov",
+        value,
+    )
+    # Repair spaced hyphenation inside a word, e.g. 're - cruitment'.
+    value = re.sub(
+        r"(?<=[A-Za-z])\s+-\s+(?=[A-Za-z])",
+        "",
+        value,
+    )
+    return value
+
 def detect_protocol_registration(text,*,heading=None,context_sentences=1):
  cleaned=_clean(text); hv=_clean(heading or "") or None
  if not cleaned:return RegistrationEvidence(status=RegistrationStatus.UNDETERMINED,reason_code=RegistrationReasonCode.NO_USABLE_FULL_TEXT)
+ # Keep original sentences for evidence; use repaired counterparts only for matching.
  ss=_sentences(cleaned)
+ match_ss=[_registration_match_text(s) for s in ss]
  for i,s in enumerate(ss):
-  pro=bool(PROSPECTIVE_REGISTRATION_RE.search(s)); retro=bool(RETROSPECTIVE_REGISTRATION_RE.search(s)); pre=any(p.search(s) for p in EXPLICIT_PATTERNS[:4]); gen=bool(GENERIC_REGISTRATION_RE.search(s)); pp=bool(PROTOCOL_PUBLISHED_RE.search(s)); pa=bool(PROTOCOL_AVAILABLE_RE.search(s))
+  ms=match_ss[i]
+  registry_reg=bool(REGISTERED_REGISTRY_RE.search(ms)); pro=bool(PROSPECTIVE_REGISTRATION_RE.search(ms) or (registry_reg and PRE_RECRUITMENT_TIMING_RE.search(ms))); retro=bool(RETROSPECTIVE_REGISTRATION_RE.search(ms)); pre=any(p.search(ms) for p in EXPLICIT_PATTERNS[:4]); gen=bool(GENERIC_REGISTRATION_RE.search(ms) or registry_reg); pp=bool(PROTOCOL_PUBLISHED_RE.search(ms)); pa=bool(PROTOCOL_AVAILABLE_RE.search(ms))
   if not any((pro,retro,pre,gen,pp,pa)): continue
-  ev=_clean(" ".join(ss[max(0,i-context_sentences):min(len(ss),i+context_sentences+1)])); reg=bool(pro or retro or pre or gen); pf=True if pp or pa else None
+  ev=_clean(" ".join(ss[max(0,i-context_sentences):min(len(ss),i+context_sentences+1)])); match_ev=_registration_match_text(ev); reg=bool(pro or retro or pre or gen); pf=True if pp or pa else None
   status=RegistrationStatus.REGISTERED_AND_PROTOCOL_FOUND if reg and pf else RegistrationStatus.REGISTERED if reg else RegistrationStatus.PROTOCOL_FOUND
   timing=RegistrationTiming.PROSPECTIVE if pro else RegistrationTiming.RETROSPECTIVE if retro else RegistrationTiming.UNCLEAR if reg else None
   reason=RegistrationReasonCode.PROSPECTIVE_REGISTRATION_PROPOSITION if pro else RegistrationReasonCode.RETROSPECTIVE_REGISTRATION_PROPOSITION if retro else RegistrationReasonCode.EXPLICIT_PREREGISTRATION_PROPOSITION if pre else RegistrationReasonCode.REGISTRATION_HEADING_AND_PROPOSITION if gen and hv and REGISTRATION_HEADING_RE.search(hv) else RegistrationReasonCode.REGISTRATION_PROPOSITION if gen else RegistrationReasonCode.PROTOCOL_PUBLICATION_PROPOSITION if pp else RegistrationReasonCode.PROTOCOL_AVAILABILITY_PROPOSITION
   links=_links(ev)
-  return RegistrationEvidence(status=status,registration_found=True if reg else None,registration_type=_reg_type(ev) if reg else None,registration_timing=timing,preregistration_explicit=True if pre else False if reg else None,registry=_registry(ev),registration_identifier=_reg_id(ev),registration_url=links[0] if links else None,protocol_found=pf,protocol_status=ProtocolStatus.PUBLISHED if pp else ProtocolStatus.AVAILABLE if pa else None,heading=hv,evidence_text=ev,reason_code=reason)
+  return RegistrationEvidence(status=status,registration_found=True if reg else None,registration_type=_reg_type(match_ev) if reg else None,registration_timing=timing,preregistration_explicit=True if pre else False if reg else None,registry=_registry(match_ev),registration_identifier=_reg_id(match_ev),registration_url=links[0] if links else None,protocol_found=pf,protocol_status=ProtocolStatus.PUBLISHED if pp else ProtocolStatus.AVAILABLE if pa else None,heading=hv,evidence_text=ev,reason_code=reason)
  registry=_registry(cleaned); ident=_reg_id(cleaned); protocol=bool(re.search(r"\bprotocol\b",cleaned,re.I))
  if registry or ident or protocol or (hv and REGISTRATION_HEADING_RE.search(hv)):
   reason=RegistrationReasonCode.REGISTRY_MENTION_ONLY if registry else RegistrationReasonCode.IDENTIFIER_WITHOUT_CONTEXT if ident else RegistrationReasonCode.PROTOCOL_MENTION_ONLY if protocol else RegistrationReasonCode.AMBIGUOUS_REGISTRATION_LANGUAGE
