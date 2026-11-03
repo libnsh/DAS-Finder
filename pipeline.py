@@ -9,7 +9,7 @@ from models import Result
 from openalex_client import get_work, normalize_doi
 from retrieval import all_candidates, authoritative_negative
 from statement_classifier import classify
-from preregistration import detect_preregistration
+from preregistration import detect_preregistration, detect_protocol_registration
 
 NON_AUTHORITATIVE_AUTHORITIES = {
     "discovery", "repository_copy", "trusted_archive",
@@ -70,6 +70,24 @@ def apply_preregistration_detection(result, document):
     result.preregistration_links=" | ".join(evidence.links) if evidence.links else ""
     result.preregistration_platform=evidence.platform or ""
     result.preregistration_method=evidence.method or ""
+    registration=detect_protocol_registration(article_text)
+    result.protocol_registration=registration
+    result.registration_status=registration.status.value
+    result.registration_found=registration.registration_found
+    result.registration_type=registration.registration_type.value if registration.registration_type else ""
+    result.registration_timing=registration.registration_timing.value if registration.registration_timing else ""
+    result.preregistration_explicit=registration.preregistration_explicit
+    result.registration_registry=registration.registry or ""
+    result.registration_identifier=registration.registration_identifier or ""
+    result.registration_url=registration.registration_url or ""
+    result.protocol_found=registration.protocol_found
+    result.protocol_status=registration.protocol_status.value if registration.protocol_status else ""
+    result.protocol_doi=registration.protocol_doi or ""
+    result.protocol_url=registration.protocol_url or ""
+    result.registration_heading=registration.heading or ""
+    result.registration_evidence=registration.evidence_text or ""
+    result.registration_reason_code=registration.reason_code.value if registration.reason_code else ""
+    result.registration_detection_method=registration.detection_method.value
     return result
 
 def process_one(raw, key="", force=False, progress=None, email=""):

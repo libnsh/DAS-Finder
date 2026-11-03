@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataset_links import compare_dataset_links, extract_das_links, normalize_dataset_identifier
+from preregistration import detect_protocol_registration
 from datetime import datetime, timezone
 from typing import Callable, Optional
 from assessment.models import AssessmentQueueRecord
@@ -19,7 +20,7 @@ def _append_note(old,new):
     return new if not old else f"{old} | {new}"
 
 def reset_result_fields(r):
-    for name in ('retrieval_source','retrieval_url','das_heading','das_text','undetermined_reason','openly_available','available_on_request','not_publicly_available','contained_in_article_or_supplement','contained_in_supplement','code_available','other_access','supplementary_material_available','supplementary_material_links','supplementary_material_labels','das_extracted_links','das_dataset_dois','dataset_link_match','preregistration_detected','preregistration_text','preregistration_links','preregistration_platform','preregistration_method','last_error','assessed_at','detector_version','pre_llm_das_status','pre_llm_das_text','llm_model','llm_reason','llm_recommended_status','llm_evidence','llm_confidence','llm_error'):
+    for name in ('retrieval_source','retrieval_url','das_heading','das_text','undetermined_reason','openly_available','available_on_request','not_publicly_available','contained_in_article_or_supplement','contained_in_supplement','code_available','other_access','supplementary_material_available','supplementary_material_links','supplementary_material_labels','das_extracted_links','das_dataset_dois','dataset_link_match','preregistration_detected','preregistration_text','preregistration_links','preregistration_platform','preregistration_method','registration_status','registration_found','registration_type','registration_timing','preregistration_explicit','registration_registry','registration_identifier','registration_url','protocol_found','protocol_status','protocol_doi','protocol_url','registration_heading','registration_evidence','registration_reason_code','registration_detection_method','last_error','assessed_at','detector_version','pre_llm_das_status','pre_llm_das_text','llm_model','llm_reason','llm_recommended_status','llm_evidence','llm_confidence','llm_error'):
         setattr(r,name,None)
     r.llm_used=False
     r.final_decision_method="deterministic"
@@ -69,6 +70,24 @@ def apply_engine_result(r,x,detector_version):
     r.preregistration_links=_clean(getattr(x,'preregistration_links',None))
     r.preregistration_platform=_clean(getattr(x,'preregistration_platform',None))
     r.preregistration_method=_clean(getattr(x,'preregistration_method',None))
+    registration = getattr(x, 'protocol_registration', None)
+    if registration is not None:
+        r.registration_status = getattr(getattr(registration, 'status', None), 'value', getattr(registration, 'status', None))
+        r.registration_found = getattr(registration, 'registration_found', None)
+        r.registration_type = getattr(getattr(registration, 'registration_type', None), 'value', getattr(registration, 'registration_type', None))
+        r.registration_timing = getattr(getattr(registration, 'registration_timing', None), 'value', getattr(registration, 'registration_timing', None))
+        r.preregistration_explicit = getattr(registration, 'preregistration_explicit', None)
+        r.registration_registry = _clean(getattr(registration, 'registry', None))
+        r.registration_identifier = _clean(getattr(registration, 'registration_identifier', None))
+        r.registration_url = _clean(getattr(registration, 'registration_url', None))
+        r.protocol_found = getattr(registration, 'protocol_found', None)
+        r.protocol_status = getattr(getattr(registration, 'protocol_status', None), 'value', getattr(registration, 'protocol_status', None))
+        r.protocol_doi = _clean(getattr(registration, 'protocol_doi', None))
+        r.protocol_url = _clean(getattr(registration, 'protocol_url', None))
+        r.registration_heading = _clean(getattr(registration, 'heading', None))
+        r.registration_evidence = _clean(getattr(registration, 'evidence_text', None))
+        r.registration_reason_code = getattr(getattr(registration, 'reason_code', None), 'value', getattr(registration, 'reason_code', None))
+        r.registration_detection_method = getattr(getattr(registration, 'detection_method', None), 'value', getattr(registration, 'detection_method', None))
     r.retrieval_status=map_retrieval_status(x)
     r.retrieval_source=_clean(getattr(x,'fulltext_source',None))
     r.retrieval_url=_clean(getattr(x,'retrieval_url',None))

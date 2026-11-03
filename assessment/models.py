@@ -21,6 +21,24 @@ class AssessmentQueueRecord:
     preregistration_links: Optional[str] = None
     preregistration_platform: Optional[str] = None
     preregistration_method: Optional[str] = None
+
+    # Broader protocol / registration evidence.
+    registration_status: Optional[str] = None
+    registration_found: Optional[bool] = None
+    registration_type: Optional[str] = None
+    registration_timing: Optional[str] = None
+    preregistration_explicit: Optional[bool] = None
+    registration_registry: Optional[str] = None
+    registration_identifier: Optional[str] = None
+    registration_url: Optional[str] = None
+    protocol_found: Optional[bool] = None
+    protocol_status: Optional[str] = None
+    protocol_doi: Optional[str] = None
+    protocol_url: Optional[str] = None
+    registration_heading: Optional[str] = None
+    registration_evidence: Optional[str] = None
+    registration_reason_code: Optional[str] = None
+    registration_detection_method: Optional[str] = None
     doi: Optional[str] = None
     title: Optional[str] = None
     publication_year: Optional[int] = None

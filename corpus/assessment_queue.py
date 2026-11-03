@@ -163,6 +163,25 @@ def load_queue(queue_csv: str | Path) -> list[AssessmentQueueRecord]:
         if reader.fieldnames is None:
             raise ValueError(f"Assessment queue has no header: {queue_csv}")
         legacy_optional_fields = {'undetermined_reason', 'pre_llm_das_status', 'pre_llm_das_text', 'llm_used', 'llm_model', 'llm_reason', 'llm_recommended_status', 'llm_evidence', 'llm_confidence', 'llm_error', 'final_decision_method', 'source_population', 'input_group', 'input_row_number', 'is_oa', 'oa_status', 'oa_url', 'symplectic_associated_dataset_link', 'das_extracted_links', 'das_dataset_dois', 'dataset_link_match', 'preregistration_detected', 'preregistration_text', 'preregistration_links', 'preregistration_platform', 'preregistration_method'}
+
+        legacy_optional_fields.update({
+            "registration_status",
+            "registration_found",
+            "registration_type",
+            "registration_timing",
+            "preregistration_explicit",
+            "registration_registry",
+            "registration_identifier",
+            "registration_url",
+            "protocol_found",
+            "protocol_status",
+            "protocol_doi",
+            "protocol_url",
+            "registration_heading",
+            "registration_evidence",
+            "registration_reason_code",
+            "registration_detection_method",
+        })
         missing = (set(QUEUE_FIELDNAMES) - legacy_optional_fields) - set(reader.fieldnames)
         if missing:
             raise ValueError("Assessment queue is missing fields: " + ", ".join(sorted(missing)))
@@ -183,6 +202,22 @@ def load_queue(queue_csv: str | Path) -> list[AssessmentQueueRecord]:
                 preregistration_links=_clean_optional(row.get("preregistration_links")),
                 preregistration_platform=_clean_optional(row.get("preregistration_platform")),
                 preregistration_method=_clean_optional(row.get("preregistration_method")),
+                registration_status=_clean_optional(row.get("registration_status")),
+                registration_found=_parse_optional_bool(row.get("registration_found")),
+                registration_type=_clean_optional(row.get("registration_type")),
+                registration_timing=_clean_optional(row.get("registration_timing")),
+                preregistration_explicit=_parse_optional_bool(row.get("preregistration_explicit")),
+                registration_registry=_clean_optional(row.get("registration_registry")),
+                registration_identifier=_clean_optional(row.get("registration_identifier")),
+                registration_url=_clean_optional(row.get("registration_url")),
+                protocol_found=_parse_optional_bool(row.get("protocol_found")),
+                protocol_status=_clean_optional(row.get("protocol_status")),
+                protocol_doi=_clean_optional(row.get("protocol_doi")),
+                protocol_url=_clean_optional(row.get("protocol_url")),
+                registration_heading=_clean_optional(row.get("registration_heading")),
+                registration_evidence=_clean_optional(row.get("registration_evidence")),
+                registration_reason_code=_clean_optional(row.get("registration_reason_code")),
+                registration_detection_method=_clean_optional(row.get("registration_detection_method")),
                 doi=_clean_optional(row["doi"]),
                 title=_clean_optional(row["title"]),
                 publication_year=_parse_year(row["publication_year"]),
