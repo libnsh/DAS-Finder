@@ -7,7 +7,7 @@ from local_pdf_ingest import local_pdf_candidate
 from springer_oa import springer_oa_candidate
 from oa_fallbacks import unpaywall_candidates,doaj_candidates
 def host_of(u):return urlparse(u or "").netloc.lower()
-def repo(u):return any(x in (u or "").lower() for x in ["whiterose.ac.uk","repository.","eprints.","researchonline","pure."])
+def repo(u):return any(x in (u or "").lower() for x in ["whiterose.ac.uk","repository.","eprints.","researchonline","pure.","osf.io"])
 def cand(u,s,f,p,a="discovery",r=False,headers=None):return {"url":u,"source":s,"format":f,"priority":p,"authority":a,"repository":r,"headers":headers or {}}
 def authoritative_negative(c,a):
  u=(c.get("url") or "").lower()
