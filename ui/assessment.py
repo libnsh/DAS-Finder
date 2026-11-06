@@ -205,27 +205,30 @@ def render_assessment(
     key = (key or "").strip()
     queue_widget_key = queue_path.stem
 
-    st.subheader("OpenAlex diagnostics")
     diagnostics = get_all_diagnostics()
-    for channel, title in (("corpus", "Corpus retrieval"), ("assessment", "DAS assessment metadata")):
-        diag = diagnostics.get(channel) or {}
-        st.markdown(f"#### {title}")
-        d1,d2,d3,d4=st.columns(4)
-        d1.metric("Source",diag.get("source") or "NONE")
-        d2.metric("Authenticated API request","Yes" if diag.get("authenticated_request") else "No")
-        d3.metric("HTTP status",diag.get("http_status") if diag.get("http_status") is not None else "-")
-        d4.metric("Credits used",diag.get("credits_used") if diag.get("credits_used") is not None else "-")
-        d5,d6,d7,d8=st.columns(4)
-        d5.metric("Daily limit",diag.get("rate_limit") if diag.get("rate_limit") is not None else "-")
-        d6.metric("Credits remaining",diag.get("rate_limit_remaining") if diag.get("rate_limit_remaining") is not None else "-")
-        d7.metric("Reset (seconds)",diag.get("rate_limit_reset") if diag.get("rate_limit_reset") is not None else "-")
-        extra=diag.get("records_received") if channel=="corpus" else diag.get("doi")
-        d8.metric("Records received" if channel=="corpus" else "Last DOI",extra if extra not in (None,"") else "-")
-        if diag.get("requests_this_run") is not None: st.caption(f"Corpus requests this run: {diag['requests_this_run']}")
-        if diag.get("updated_at"): st.caption(f"Diagnostics updated: {diag['updated_at']}")
-        if diag.get("source")=="CACHE": st.caption("The last metadata lookup was served from cache, so no OpenAlex API request was made.")
-        if diag.get("last_error"): st.error(f"Last OpenAlex error: {diag['last_error']}")
 
+    # Keep the detailed diagnostics on disk, but show only the most recent
+    # OpenAlex credit balance in the normal dashboard.
+    available_diagnostics = [
+        diag
+        for diag in diagnostics.values()
+        if diag and diag.get("rate_limit_remaining") is not None
+    ]
+    if available_diagnostics:
+        latest_diag = max(
+            available_diagnostics,
+            key=lambda diag: diag.get("updated_at") or "",
+        )
+        remaining_credits = latest_diag.get("rate_limit_remaining")
+        try:
+            remaining_display = f"{int(remaining_credits):,}"
+        except (TypeError, ValueError):
+            remaining_display = str(remaining_credits)
+        st.metric("OpenAlex credits remaining", remaining_display)
+        if latest_diag.get("last_error"):
+            st.warning(f"Last OpenAlex error: {latest_diag['last_error']}")
+    else:
+        st.metric("OpenAlex credits remaining", "-")
     if not queue_path.exists():
         st.info("Build the assessment queue before running DAS analysis.")
         return
@@ -492,7 +495,7 @@ def render_assessment(
     st.subheader("Test one article");options=_find_test_options(queue);by_label={f"{r.doi} | {r.title or r.openalex_id}":r for r in options};selected=st.selectbox("Article",options=list(by_label),index=None,placeholder="Choose a DOI-bearing article");force_one=st.checkbox("Force reprocess selected article",value=False);one_progress=st.empty()
     if st.button("Test selected article",disabled=not selected):
         rec=by_label[selected]
-        with st.spinner("Assessing selected article..."):updated=run_one(queue_path,process_one,openalex_id=rec.openalex_id,email=email,key=key,force=force_one,progress=lambda m:one_progress.code(m),detector_version="v5-alpha-dashboard")
+        with st.spinner("Assessing selected article..."):updated=run_one(queue_path,process_one,openalex_id=rec.openalex_id,doi=rec.doi,email=email,key=key,force=force_one,progress=lambda m:one_progress.code(m),detector_version="v5-alpha-dashboard")
         st.success("Article assessment saved to queue.");st.json(updated.to_dict())
 
     st.subheader("Retrieval retries");st.caption("Retries RETRIEVAL_FAILED and NO_RETRIEVABLE_SOURCE outcomes; successful, VOR_NOT_VERIFIED, and NOT_ASSESSED records are left untouched.");st.metric("Hard retrieval outcomes awaiting retry",retrieval_failed_count);retry_box=st.empty();r1,r2,r3=st.columns(3);retry5=r1.button("Retry next 5",disabled=retrieval_failed_count==0,key=f"retry5_{queue_widget_key}");retry10=r2.button("Retry next 10",disabled=retrieval_failed_count==0,key=f"retry10_{queue_widget_key}");retryall=r3.button("Retry all hard retrieval outcomes",disabled=retrieval_failed_count==0,key=f"retryall_{queue_widget_key}")

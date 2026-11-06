@@ -150,96 +150,86 @@ year = st.number_input(
 )
 
 st.subheader("API credentials")
-openalex_key = st.text_input(
-    "OpenAlex API key",
-    value=os.getenv("OPENALEX_API_KEY", ""),
-    type="password",
-    help=(
-        "Used for both annual corpus retrieval and DAS-assessment OpenAlex calls "
-        "in this Streamlit session. The key is not written to project files."
-    ),
-    key="shared_openalex_api_key",
-).strip()
 
-wiley_token = st.text_input(
-    "Wiley TDM token",
-    value=os.getenv("TDM_API_TOKEN", ""),
-    type="password",
-    help=(
-        "Used by the existing Wiley TDM fallback for applicable Wiley-family DOI prefixes. "
-        "The token is kept in this Streamlit process environment and is not written to project files."
-    ),
-    key="shared_wiley_tdm_token",
-).strip()
+# Persistent environment credentials are used automatically. Temporary values
+# entered below override them for this Streamlit process only.
+openalex_key = os.getenv("OPENALEX_API_KEY", "").strip()
+wiley_token = os.getenv("TDM_API_TOKEN", "").strip()
+springer_key = os.getenv("SPRINGER_API_KEY", "").strip()
+elsevier_key = os.getenv("ELSEVIER_API_KEY", "").strip()
+elsevier_insttoken = os.getenv("ELSEVIER_INST_TOKEN", "").strip()
 
-springer_key = st.text_input(
-    "Springer Nature Open Access API key",
-    value=os.getenv("SPRINGER_API_KEY", ""),
-    type="password",
-    help=(
-        "Used by the Springer Nature Open Access JATS retrieval route for supported "
-        "Springer-family DOIs. The key is kept in this Streamlit process environment "
-        "and is not written to project files or queue provenance."
-    ),
-    key="shared_springer_oa_api_key",
-).strip()
+credential_status = [
+    ("OpenAlex", openalex_key),
+    ("Wiley TDM", wiley_token),
+    ("Springer Nature", springer_key),
+    ("Elsevier API", elsevier_key),
+    ("Elsevier institutional", elsevier_insttoken),
+]
 
+credential_cols = st.columns(len(credential_status))
+for col, (label, value) in zip(credential_cols, credential_status):
+    col.markdown(f"{'🟢' if value else '⚪'} **{label}**")
+    col.caption("Available" if value else "Not configured")
+
+with st.expander("Override API credentials"):
+    override_openalex = st.text_input(
+        "OpenAlex API key",
+        type="password",
+        key="override_openalex_api_key",
+    ).strip()
+    override_wiley = st.text_input(
+        "Wiley TDM token",
+        type="password",
+        key="override_wiley_tdm_token",
+    ).strip()
+    override_springer = st.text_input(
+        "Springer Nature Open Access API key",
+        type="password",
+        key="override_springer_api_key",
+    ).strip()
+    override_elsevier = st.text_input(
+        "Elsevier API key",
+        type="password",
+        key="override_elsevier_api_key",
+    ).strip()
+    override_elsevier_inst = st.text_input(
+        "Elsevier institutional token",
+        type="password",
+        key="override_elsevier_inst_token",
+    ).strip()
+
+openalex_key = override_openalex or openalex_key
+wiley_token = override_wiley or wiley_token
+springer_key = override_springer or springer_key
+elsevier_key = override_elsevier or elsevier_key
+elsevier_insttoken = override_elsevier_inst or elsevier_insttoken
+
+# Keep the existing downstream environment-variable interface.
 if openalex_key:
     os.environ["OPENALEX_API_KEY"] = openalex_key
-    st.success("OpenAlex API key supplied for corpus retrieval and DAS assessment")
 else:
     os.environ.pop("OPENALEX_API_KEY", None)
-    st.warning("No OpenAlex API key supplied. OpenAlex requests will use keyless access.")
 
 if wiley_token:
     os.environ["TDM_API_TOKEN"] = wiley_token
-    st.success("Wiley TDM token supplied for DAS assessment")
 else:
     os.environ.pop("TDM_API_TOKEN", None)
-    st.info("No Wiley TDM token supplied. Wiley TDM fallback will not be enabled.")
 
 if springer_key:
     os.environ["SPRINGER_API_KEY"] = springer_key
-    st.success("Springer Nature Open Access API key supplied for JATS retrieval")
 else:
     os.environ.pop("SPRINGER_API_KEY", None)
-    st.info("No Springer Nature Open Access API key supplied. Springer OA JATS retrieval will not be enabled.")
-
-elsevier_key = st.text_input(
-    "Elsevier API key",
-    value=os.getenv("ELSEVIER_API_KEY", ""),
-    type="password",
-    help=(
-        "Used by the existing Elsevier Article Retrieval route. On the University "
-        "of Leeds network, subscription entitlement can be recognised through the "
-        "institutional IP range."
-    ),
-    key="shared_elsevier_api_key",
-).strip()
-
-elsevier_insttoken = st.text_input(
-    "Elsevier institutional token (optional)",
-    value=os.getenv("ELSEVIER_INSTTOKEN", ""),
-    type="password",
-    help=(
-        "Optional remote-access institutional token. If Elsevier issues one, DAS "
-        "Finder can expose it to the retrieval process as ELSEVIER_INSTTOKEN."
-    ),
-    key="shared_elsevier_insttoken",
-).strip()
 
 if elsevier_key:
     os.environ["ELSEVIER_API_KEY"] = elsevier_key
-    st.success("Elsevier API key supplied for Article Retrieval")
 else:
     os.environ.pop("ELSEVIER_API_KEY", None)
-    st.info("No Elsevier API key supplied. The Elsevier Article Retrieval route will not be enabled.")
 
 if elsevier_insttoken:
-    os.environ["ELSEVIER_INSTTOKEN"] = elsevier_insttoken
-    st.success("Elsevier institutional token supplied for remote entitlement")
+    os.environ["ELSEVIER_INST_TOKEN"] = elsevier_insttoken
 else:
-    os.environ.pop("ELSEVIER_INSTTOKEN", None)
+    os.environ.pop("ELSEVIER_INST_TOKEN", None)
 
 population_mode = st.radio(
     "Assessment population",
