@@ -5,6 +5,7 @@ from http_client import CLIENT
 from wiley_tdm_fallback import candidate as wiley_candidate
 from local_pdf_ingest import local_pdf_candidate
 from springer_oa import springer_oa_candidate
+from sage_tdm import sage_tdm_xml_candidate
 from oa_fallbacks import unpaywall_candidates,doaj_candidates
 def host_of(u):return urlparse(u or "").netloc.lower()
 def repo(u):return any(x in (u or "").lower() for x in ["whiterose.ac.uk","repository.","eprints.","researchonline","pure.","osf.io"])
@@ -33,6 +34,8 @@ def epmc(d):
  except Exception:return []
 def all_candidates(d,w,unpaywall_email=""):
  out=[]
+ sage=sage_tdm_xml_candidate(d)
+ if sage:out.append(sage)
  lc=local_pdf_candidate(d)
  if lc:out.append(lc)
  sc=springer_oa_candidate(d)
