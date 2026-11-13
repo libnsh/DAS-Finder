@@ -1,10 +1,11 @@
-"""Conservative local-folder PDF ingestion for DAS Finder.
+"""Conservative local-folder publisher VoR PDF ingestion for DAS Finder.
 
 PDFs are matched to queue records only by an exact DOI found in the filename or
 PDF text. Ambiguous, duplicate and unmatched files are reported but never run.
+The UI workflow is explicitly for publisher version-of-record PDFs, so matched
+local PDFs are given publisher_vor authority.
 """
 from __future__ import annotations
-
 import json
 import os
 import re
@@ -12,7 +13,6 @@ from dataclasses import dataclass, asdict
 from pathlib import Path
 from typing import Iterable
 from urllib.parse import quote
-
 from pypdf import PdfReader
 
 DOI_RE = re.compile(r"10\.\d{4,9}/[-._;()/:A-Z0-9]+", re.I)
@@ -149,7 +149,7 @@ def local_pdf_candidate(doi: str):
         "source": "local_pdf",
         "format": "pdf",
         "priority": 5,
-        "authority": "user_supplied_pdf",
+        "authority": "publisher_vor",
         "repository": False,
         "headers": {},
     }

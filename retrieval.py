@@ -50,8 +50,11 @@ def all_candidates(d,w,unpaywall_email=""):
   out.append(cand(f"https://www.tandfonline.com/doi/figure/{d}?scroll=top&needAccess=true","tandf_figures_data","html",19,"publisher_das_page"))
  if d.startswith("10.1016/") and os.getenv("ELSEVIER_API_KEY"):
   elsevier_headers={"X-ELS-APIKey":os.environ["ELSEVIER_API_KEY"]}
-  if os.getenv("ELSEVIER_INSTTOKEN"):
-   elsevier_headers["X-ELS-Insttoken"]=os.environ["ELSEVIER_INSTTOKEN"]
+  # ELSEVIER_INST_TOKEN is canonical; retain legacy ELSEVIER_INSTTOKEN for
+  # backwards compatibility with older local environments.
+  elsevier_insttoken=os.getenv("ELSEVIER_INST_TOKEN") or os.getenv("ELSEVIER_INSTTOKEN")
+  if elsevier_insttoken:
+   elsevier_headers["X-ELS-Insttoken"]=elsevier_insttoken
   out.append(cand(f"https://api.elsevier.com/content/article/doi/{quote(d,safe='')}","elsevier_article_api","elsevier_xml",9,"publisher_vor",headers=elsevier_headers))
  wc=wiley_candidate(d)
  if wc:out.append(wc)
