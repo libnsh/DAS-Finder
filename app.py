@@ -11,6 +11,8 @@ from corpus.assessment_queue import load_queue
 from local_pdf_ingest import scan_pdf_folder, activate_matches
 from assessment.runner import run_one
 from pipeline import process_one
+from audit_export import finalise_audit_to_teams
+import pandas as pd
 import shutil
 from datetime import datetime, timezone
 
@@ -63,6 +65,147 @@ def render_open_practices(queue_path):
         st.markdown("#### Detected preregistration evidence")
         st.dataframe(rows, hide_index=True, use_container_width=True)
 
+
+
+
+
+def render_final_audit_export(queue_path, *, population_label=""):
+    """Export full and reduced audit snapshots to the synced Teams audit folder."""
+    queue_path = Path(queue_path)
+    if not queue_path.exists():
+        return
+
+    st.divider()
+    st.subheader("Final audit export")
+    st.caption(
+        "Create timestamped full and reduced audit CSVs in the selected Faculty/School "
+        "Teams folder. The working assessment queue is not changed."
+    )
+
+    teams_root = os.getenv("DAS_FINDER_TEAMS_AUDIT_ROOT", "").strip()
+
+    faculty_schools = {
+        "Faculty of Arts, Humanities and Cultures": [
+            "School of Design",
+            "School of English",
+            "School of Fine Art, History of Art and Cultural Studies",
+            "School of History",
+            "School of Languages, Cultures and Societies",
+            "School of Media and Communication",
+            "School of Music",
+            "School of Performance and Cultural Industries",
+            "School of Philosophy, Religion and History of Science",
+        ],
+        "Leeds University Business School": ["Leeds University Business School"],
+        "Faculty of Engineering and Physical Sciences": [
+            "School of Chemical and Process Engineering",
+            "School of Chemistry",
+            "School of Civil Engineering",
+            "School of Computer Science",
+            "School of Electronic and Electrical Engineering",
+            "School of Mathematics",
+            "School of Mechanical Engineering",
+            "School of Physics and Astronomy",
+        ],
+        "Faculty of Environment and Social Sciences": [
+            "School of Earth, Environment and Sustainability",
+            "School of Food Science and Nutrition",
+            "School of Geography",
+            "Institute for Transport Studies",
+            "School of Education",
+            "School of Law",
+            "School of Politics and International Studies",
+            "School of Sociology and Social Policy",
+        ],
+        "Faculty of Health and Life Sciences": [
+            "School of Biology",
+            "School of Biomedical Sciences",
+            "School of Molecular and Cellular Biology",
+            "School of Dentistry",
+            "School of Healthcare",
+            "School of Medicine",
+            "School of Psychology",
+        ],
+    }
+
+    widget_key = str(queue_path.resolve()).replace("\\", "_").replace(":", "_")
+    faculty = st.selectbox(
+        "Faculty",
+        options=list(faculty_schools),
+        key=f"audit_export_faculty_{widget_key}",
+    )
+    school = st.selectbox(
+        "School / audit unit",
+        options=faculty_schools[faculty],
+        key=f"audit_export_school_{widget_key}",
+    )
+    audit_year = st.number_input(
+        "Audit year",
+        min_value=2020,
+        max_value=2100,
+        value=datetime.now().year,
+        step=1,
+        key=f"audit_export_year_{widget_key}",
+    )
+    default_code = queue_path.stem.removesuffix("_assessment_queue")
+    audit_code = st.text_input(
+        "Audit code",
+        value=default_code,
+        help="Used in the exported filenames.",
+        key=f"audit_export_code_{widget_key}",
+    ).strip()
+
+    if teams_root:
+        destination = (
+            Path(teams_root) / faculty / school / str(int(audit_year)) / "03_Audit_Results"
+        )
+        st.info(f"Teams destination: {destination}")
+    else:
+        st.warning(
+            "DAS_FINDER_TEAMS_AUDIT_ROOT is not configured for this Streamlit process."
+        )
+
+    confirm = st.checkbox(
+        "I have checked the Faculty, School and audit year.",
+        key=f"confirm_final_audit_export_{widget_key}",
+    )
+
+    if st.button(
+        "Finalise audit & save both to Teams",
+        type="primary",
+        disabled=not (teams_root and audit_code and confirm),
+        key=f"finalise_audit_to_teams_{widget_key}",
+    ):
+        try:
+            # Read the persisted queue at click time so the export matches the audit record on disk.
+            assessment_df = pd.read_csv(queue_path, dtype=str, keep_default_na=False)
+            with st.spinner("Creating full and reduced audit CSVs..."):
+                result = finalise_audit_to_teams(
+                    df=assessment_df,
+                    teams_root=teams_root,
+                    faculty=faculty,
+                    school=school,
+                    audit_year=int(audit_year),
+                    audit_code=audit_code,
+                )
+            st.success(f"Audit finalised: {result.row_count:,} records exported.")
+            st.write("**Full audit CSV**")
+            st.code(str(result.full_path), language=None)
+            st.write("**Reduced audit CSV**")
+            st.code(str(result.reduced_path), language=None)
+            st.write("**Audit summary workbook**")
+            st.code(str(result.summary_path), language=None)
+            st.caption(f"Reduced export contains {len(result.reduced_columns)} columns.")
+            if result.omitted_columns:
+                with st.expander("Configured reduced columns not present in this queue"):
+                    st.write(result.omitted_columns)
+        except PermissionError:
+            st.error(
+                "Could not write the audit CSVs. Check whether Excel has a file open or "
+                "OneDrive is locking the destination."
+            )
+        except Exception as exc:
+            st.error(f"Audit export failed: {type(exc).__name__}: {exc}")
 
 
 def render_local_pdf_ingestion(queue_path, *, openalex_key=""):
@@ -251,6 +394,7 @@ if population_mode == "Annual Leeds corpus":
     )
     render_local_pdf_ingestion(annual_queue, openalex_key=openalex_key)
     render_open_practices(annual_queue)
+    render_final_audit_export(annual_queue, population_label=f"Annual Leeds corpus {int(year)}")
 else:
     queue_path, population_label = render_bespoke_queue_builder(
         openalex_key=openalex_key,
@@ -266,3 +410,4 @@ else:
         )
         render_local_pdf_ingestion(queue_path, openalex_key=openalex_key)
         render_open_practices(queue_path)
+        render_final_audit_export(queue_path, population_label=population_label)
