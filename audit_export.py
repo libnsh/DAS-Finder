@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import os
 import re
-import tempfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -37,8 +35,12 @@ REDUCED_AUDIT_COLUMNS = [
     "supplementary_material_available",
     "pre_llm_das_status",
     "llm_used",
+    "llm_model",
+    "llm_reason",
     "llm_recommended_status",
+    "llm_evidence",
     "llm_confidence",
+    "llm_error",
     "final_decision_method",
 ]
 
@@ -92,26 +94,26 @@ def build_reduced_audit_dataframe(
     return df.loc[:, included].copy(), included, omitted
 
 
-def write_csv_to_temp(df: pd.DataFrame, destination_directory: Path) -> Path:
-    file_descriptor, temporary_name = tempfile.mkstemp(
-        prefix=".das_finder_export_",
-        suffix=".tmp",
-        dir=destination_directory,
-    )
-    os.close(file_descriptor)
-    temporary_path = Path(temporary_name)
+def _short_school_label(school: str) -> str:
+    label = school.strip()
+    lower = label.lower()
+    if lower.startswith("school of "):
+        label = label[10:]
+    elif lower.startswith("institute for "):
+        label = label[14:]
+    return safe_filename_part(label)
 
-    try:
-        df.to_csv(
-            temporary_path,
-            index=False,
-            encoding="utf-8-sig",
-            lineterminator="\n",
-        )
-        return temporary_path
-    except Exception:
-        temporary_path.unlink(missing_ok=True)
-        raise
+
+def _queue_filename(audit_code: str, queue_filename: str | None) -> str:
+    """Preserve the working queue filename for cross-machine/Qwen workflows."""
+    if queue_filename:
+        filename = Path(queue_filename).name
+        return filename if filename.lower().endswith(".csv") else f"{filename}.csv"
+
+    code = safe_filename_part(audit_code)
+    if code.lower().endswith("_assessment_queue"):
+        return f"{code}.csv"
+    return f"{code}_assessment_queue.csv"
 
 
 def finalise_audit_to_teams(
@@ -121,6 +123,7 @@ def finalise_audit_to_teams(
     school: str,
     audit_year: int,
     audit_code: str,
+    queue_filename: str | None = None,
 ) -> AuditExportResult:
     validate_export_dataframe(df)
 
@@ -147,32 +150,42 @@ def finalise_audit_to_teams(
     destination.mkdir(parents=True, exist_ok=True)
 
     reduced_df, included_columns, omitted_columns = build_reduced_audit_dataframe(df)
-    timestamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-    code = safe_filename_part(audit_code)
-    school_code = safe_filename_part(school)
 
-    full_path = destination / f"{code}_{school_code}_DAS_audit_full_{timestamp}.csv"
-    reduced_path = destination / f"{code}_{school_code}_DAS_audit_reduced_{timestamp}.csv"
-    summary_path = destination / f"{code}_{school_code}_DAS_summary_{timestamp}.xlsx"
+    school_code = _short_school_label(school)
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
-    if full_path.exists() or reduced_path.exists() or summary_path.exists():
+    # The full export intentionally keeps the queue name and replaces the previous
+    # Teams copy. This allows another DAS Finder installation (e.g. home/Qwen) to
+    # pick it up directly as the same assessment queue.
+    full_path = destination / _queue_filename(audit_code, queue_filename)
+
+    # Reporting outputs are timestamped snapshots. Keep names short because the
+    # nested SharePoint/OneDrive path can approach Windows path-length limits.
+    reduced_path = destination / f"{school_code}_{audit_year}_DAS_reduced_{timestamp}.csv"
+    summary_path = destination / f"{school_code}_{audit_year}_DAS_summary_{timestamp}.xlsx"
+
+    if reduced_path.exists() or summary_path.exists():
         raise FileExistsError(
-            "An audit export with this timestamp already exists. "
+            "An audit reporting export with this timestamp already exists. "
             "Wait one second and try again."
         )
 
-    full_temp = None
-    reduced_temp = None
-
     try:
-        full_temp = write_csv_to_temp(df, destination)
-        reduced_temp = write_csv_to_temp(reduced_df, destination)
+        # Write directly to final filenames. Temporary-file rename operations proved
+        # unreliable on OneDrive/SharePoint-synced folders.
+        df.to_csv(
+            full_path,
+            index=False,
+            encoding="utf-8-sig",
+            lineterminator="\n",
+        )
 
-        full_temp.replace(full_path)
-        full_temp = None
-
-        reduced_temp.replace(reduced_path)
-        reduced_temp = None
+        reduced_df.to_csv(
+            reduced_path,
+            index=False,
+            encoding="utf-8-sig",
+            lineterminator="\n",
+        )
 
         create_audit_summary_workbook(
             reduced_df=reduced_df,
@@ -181,13 +194,10 @@ def finalise_audit_to_teams(
             school=school,
             audit_year=audit_year,
         )
-    except Exception:
-        if full_temp is not None:
-            full_temp.unlink(missing_ok=True)
-        if reduced_temp is not None:
-            reduced_temp.unlink(missing_ok=True)
 
-        full_path.unlink(missing_ok=True)
+    except Exception:
+        # Preserve an existing/full queue copy if the reporting export fails.
+        # Timestamped reporting artefacts from this attempt are safe to remove.
         reduced_path.unlink(missing_ok=True)
         summary_path.unlink(missing_ok=True)
         raise

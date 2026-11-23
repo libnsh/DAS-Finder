@@ -7,7 +7,6 @@ from typing import Iterable
 import pandas as pd
 from openpyxl import Workbook
 from openpyxl.chart import BarChart, Reference
-from openpyxl.chart.label import DataLabelList
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.table import Table, TableStyleInfo
@@ -174,8 +173,7 @@ def _add_horizontal_bar_chart(
     chart.legend = None if not show_legend else chart.legend
 
     if percent_axis:
-        chart.grouping = "stacked"
-        chart.overlap = 100
+        chart.grouping = "clustered"
         chart.x_axis.scaling.min = 0
         chart.x_axis.scaling.max = 1
         chart.x_axis.numFmt = "0%"
@@ -190,11 +188,24 @@ def _add_horizontal_bar_chart(
         chart.add_data(values, titles_from_data=True)
 
     chart.set_categories(categories)
-    chart.varyColors = len(data_cols) == 1
-    chart.dLbls = DataLabelList()
-    chart.dLbls.showVal = True
-    chart.dLbls.showLegendKey = False
+
+
+    # Keep the numeric axis explicitly left-to-right.
+    chart.x_axis.scaling.orientation = "minMax"
+    chart.x_axis.scaling.min = 0
+
+    # Single-series charts use one meaningful colour rather than arbitrary per-bar colours.
+    chart.varyColors = False
+    if len(data_cols) == 1 and chart.series:
+        series = chart.series[0]
+        series.graphicalProperties.solidFill = "4472C4"
+        series.graphicalProperties.line.solidFill = "4472C4"
+
     ws.add_chart(chart, anchor)
+
+def _chart_order(df: pd.DataFrame) -> pd.DataFrame:
+    """Reverse source rows because Excel bar charts draw the first row at the bottom."""
+    return df.iloc[::-1].reset_index(drop=True)
 
 def _build_status_summary(df: pd.DataFrame, status_col: str) -> pd.DataFrame:
     status = _normalise_status(df[status_col])
@@ -353,6 +364,12 @@ def create_audit_summary_workbook(
 
     _write_dataframe(summary_ws, access_summary, start_row=22, start_col=10)
 
+    # Separate chart-only source ranges. Reversing the rows gives the requested
+    # top-to-bottom order without reversing Excel's axes (which made bars grow
+    # from the right). Keep these cells visible to Excel; they sit off-dashboard.
+    _write_dataframe(summary_ws, _chart_order(status_summary), start_row=14, start_col=18)
+    _write_dataframe(summary_ws, _chart_order(access_summary), start_row=22, start_col=18)
+
     if has_publication_type:
         _write_dataframe(summary_ws, publication_type_summary, start_row=32, start_col=10)
         for row in range(33, 33 + len(publication_type_summary)):
@@ -361,6 +378,9 @@ def create_audit_summary_workbook(
 
     publisher_start = 35 + len(publication_type_summary)
     _write_dataframe(summary_ws, publisher_summary, start_row=publisher_start, start_col=10)
+    if has_publication_type:
+        _write_dataframe(summary_ws, _chart_order(publication_type_summary), start_row=32, start_col=18)
+    _write_dataframe(summary_ws, _chart_order(publisher_summary), start_row=publisher_start, start_col=18)
     for row in range(publisher_start + 1, publisher_start + 1 + len(publisher_summary)):
         for col in range(12, 16):
             summary_ws.cell(row=row, column=col).number_format = "0.0%"
@@ -370,11 +390,11 @@ def create_audit_summary_workbook(
         title="DAS assessment outcome",
         data_min_row=14,
         data_max_row=14 + len(status_summary),
-        category_col=10,
-        data_cols=[11],
+        category_col=18,
+        data_cols=[19],
         anchor="A13",
         height=8,
-        width=15,
+        width=18,
         show_legend=False,
     )
     _add_horizontal_bar_chart(
@@ -382,21 +402,21 @@ def create_audit_summary_workbook(
         title="Data access characteristics (multiple selections possible)",
         data_min_row=22,
         data_max_row=22 + len(access_summary),
-        category_col=10,
-        data_cols=[11],
+        category_col=18,
+        data_cols=[19],
         anchor="A31",
         height=9,
-        width=15,
+        width=18,
         show_legend=False,
     )
     if has_publication_type:
         _add_horizontal_bar_chart(
             summary_ws,
-            title=f"DAS outcome by publication type (n ≥ {publication_type_minimum})",
+            title=f"DAS outcome by publication type (n â‰¥ {publication_type_minimum})",
             data_min_row=32,
             data_max_row=32 + len(publication_type_summary),
-            category_col=10,
-            data_cols=[12, 13, 14, 15],
+            category_col=18,
+            data_cols=[20, 21, 22, 23],
             anchor="Q13",
             percent_axis=True,
             height=9,
@@ -404,11 +424,11 @@ def create_audit_summary_workbook(
         )
     _add_horizontal_bar_chart(
         summary_ws,
-        title=f"DAS outcome by publisher (n ≥ {publisher_minimum})",
+        title=f"DAS outcome by publisher (n â‰¥ {publisher_minimum})",
         data_min_row=publisher_start,
         data_max_row=publisher_start + len(publisher_summary),
-        category_col=10,
-        data_cols=[12, 13, 14, 15],
+        category_col=18,
+        data_cols=[20, 21, 22, 23],
         anchor="Q50",
         percent_axis=True,
         height=10,
@@ -418,11 +438,15 @@ def create_audit_summary_workbook(
     summary_ws.freeze_panes = "A4"
     summary_ws.sheet_view.showGridLines = False
     for col in range(1, 9):
-        summary_ws.column_dimensions[get_column_letter(col)].width = 16
+        summary_ws.column_dimensions[get_column_letter(col)].width = 19
 
-    # Source tables power the charts but do not need to crowd the stakeholder dashboard.
+    # Keep chart source data available to Excel. Source data is placed to the right
+    # of the stakeholder dashboard rather than hidden, which avoids blank charts
+    # after Excel workbook repair.
     for col in range(10, 16):
-        summary_ws.column_dimensions[get_column_letter(col)].hidden = True
+        summary_ws.column_dimensions[get_column_letter(col)].width = 18
+    for col in range(18, 24):
+        summary_ws.column_dimensions[get_column_letter(col)].width = 2
 
     reduced_ws = wb.create_sheet("Reduced audit")
     _write_dataframe(reduced_ws, reduced_df)
@@ -508,3 +532,4 @@ def create_audit_summary_workbook(
         undetermined_count=undetermined_count,
         openly_available_count=open_count,
     )
+

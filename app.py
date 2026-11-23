@@ -1,4 +1,4 @@
-import os
+﻿import os
 from pathlib import Path
 
 import streamlit as st
@@ -187,6 +187,7 @@ def render_final_audit_export(queue_path, *, population_label=""):
                     school=school,
                     audit_year=int(audit_year),
                     audit_code=audit_code,
+                    queue_filename=queue_path.name,
                 )
             st.success(f"Audit finalised: {result.row_count:,} records exported.")
             st.write("**Full audit CSV**")
@@ -411,3 +412,4 @@ else:
         render_local_pdf_ingestion(queue_path, openalex_key=openalex_key)
         render_open_practices(queue_path)
         render_final_audit_export(queue_path, population_label=population_label)
+
