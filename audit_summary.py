@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -412,7 +412,7 @@ def create_audit_summary_workbook(
     if has_publication_type:
         _add_horizontal_bar_chart(
             summary_ws,
-            title=f"DAS outcome by publication type (n â‰¥ {publication_type_minimum})",
+            title=f"DAS outcome by publication type (n Ã¢â€°Â¥ {publication_type_minimum})",
             data_min_row=32,
             data_max_row=32 + len(publication_type_summary),
             category_col=18,
@@ -424,7 +424,7 @@ def create_audit_summary_workbook(
         )
     _add_horizontal_bar_chart(
         summary_ws,
-        title=f"DAS outcome by publisher (n â‰¥ {publisher_minimum})",
+        title=f"DAS outcome by publisher (n Ã¢â€°Â¥ {publisher_minimum})",
         data_min_row=publisher_start,
         data_max_row=publisher_start + len(publisher_summary),
         category_col=18,
@@ -445,8 +445,9 @@ def create_audit_summary_workbook(
     # after Excel workbook repair.
     for col in range(10, 16):
         summary_ws.column_dimensions[get_column_letter(col)].width = 18
-    for col in range(18, 24):
-        summary_ws.column_dimensions[get_column_letter(col)].width = 2
+    summary_ws.column_dimensions["R"].width = 32
+    for col in range(19, 24):
+        summary_ws.column_dimensions[get_column_letter(col)].width = 18
 
     reduced_ws = wb.create_sheet("Reduced audit")
     _write_dataframe(reduced_ws, reduced_df)
@@ -459,7 +460,6 @@ def create_audit_summary_workbook(
         len(reduced_df.columns),
     )
     reduced_ws.freeze_panes = "A2"
-    reduced_ws.auto_filter.ref = reduced_ws.dimensions
     _autofit(reduced_ws)
 
     publisher_ws = wb.create_sheet("Publisher summary")
@@ -532,4 +532,7 @@ def create_audit_summary_workbook(
         undetermined_count=undetermined_count,
         openly_available_count=open_count,
     )
+
+
+
 
