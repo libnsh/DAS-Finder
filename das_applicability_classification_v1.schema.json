@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://das-finder.local/schemas/das-applicability-classification-v1.schema.json",
+  "title": "DAS Applicability Classification v1",
+  "description": "Frozen v1 classification of a research output by research subtype and whether a Data Availability Statement would normally be expected. Classification must be independent of whether a DAS was detected.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "publication_type_raw": {"type": ["string", "null"]},
+    "publication_type_normalised": {
+      "type": ["string", "null"],
+      "enum": ["RESEARCH_ARTICLE", "REVIEW_ARTICLE", "SYSTEMATIC_REVIEW", "CONFERENCE_PAPER", "METHODS_ARTICLE", "DATA_PAPER", "PROTOCOL", "EDITORIAL", "COMMENTARY", "LETTER", "BOOK_CHAPTER", "BOOK_REVIEW", "CORRECTION", "OTHER", "UNCLEAR", null]
+    },
+    "research_subtype": {
+      "type": ["string", "null"],
+      "enum": ["EMPIRICAL_QUANTITATIVE", "EMPIRICAL_QUALITATIVE", "MIXED_METHODS", "COMPUTATIONAL_MODELLING", "SECONDARY_DATA_RESEARCH", "EVIDENCE_SYNTHESIS", "CONCEPTUAL_NON_EMPIRICAL", "NON_RESEARCH_OUTPUT", "UNCLEAR", null]
+    },
+    "das_applicability": {"type": ["string", "null"], "enum": ["EXPECTED", "NOT_NORMALLY_EXPECTED", "UNCLEAR", null]},
+    "applicability_reason": {"type": ["string", "null"], "minLength": 1, "maxLength": 500, "pattern": ".*\\S.*"},
+    "applicability_evidence": {"type": ["string", "null"], "minLength": 1, "maxLength": 2000, "pattern": ".*\\S.*"},
+    "applicability_method": {"type": ["string", "null"], "enum": ["METADATA_RULE", "TEXT_RULE", "MANUAL", "LLM_REVIEW", null]},
+    "applicability_confidence": {"type": ["string", "null"], "enum": ["HIGH", "MEDIUM", "LOW", null]},
+    "classification_review_required": {"type": ["boolean", "null"]}
+  },
+  "required": ["research_subtype", "das_applicability", "applicability_reason", "applicability_evidence", "applicability_method", "applicability_confidence", "classification_review_required"],
+  "allOf": [
+    {
+      "if": {"properties": {"research_subtype": {"type": "null"}}, "required": ["research_subtype"]},
+      "then": {"properties": {
+        "das_applicability": {"type": "null"}, "applicability_reason": {"type": "null"},
+        "applicability_evidence": {"type": "null"}, "applicability_method": {"type": "null"},
+        "applicability_confidence": {"type": "null"}, "classification_review_required": {"type": "null"}
+      }},
+      "else": {"properties": {
+        "das_applicability": {"type": "string"},
+        "applicability_reason": {"type": "string", "minLength": 1, "pattern": ".*\\S.*"},
+        "applicability_method": {"type": "string"},
+        "applicability_confidence": {"type": "string"},
+        "classification_review_required": {"type": "boolean"}
+      }}
+    },
+    {
+      "if": {"properties": {"research_subtype": {"enum": ["EMPIRICAL_QUANTITATIVE", "EMPIRICAL_QUALITATIVE", "MIXED_METHODS", "COMPUTATIONAL_MODELLING", "SECONDARY_DATA_RESEARCH", "EVIDENCE_SYNTHESIS"]}}, "required": ["research_subtype"]},
+      "then": {"properties": {"das_applicability": {"const": "EXPECTED"}}}
+    },
+    {
+      "if": {"properties": {"research_subtype": {"enum": ["CONCEPTUAL_NON_EMPIRICAL", "NON_RESEARCH_OUTPUT"]}}, "required": ["research_subtype"]},
+      "then": {"properties": {"das_applicability": {"const": "NOT_NORMALLY_EXPECTED"}}}
+    },
+    {
+      "if": {"properties": {"research_subtype": {"const": "UNCLEAR"}}, "required": ["research_subtype"]},
+      "then": {"properties": {"das_applicability": {"const": "UNCLEAR"}, "applicability_confidence": {"const": "LOW"}, "classification_review_required": {"const": true}}}
+    },
+    {
+      "if": {"properties": {"applicability_confidence": {"const": "LOW"}}, "required": ["applicability_confidence"]},
+      "then": {"properties": {"classification_review_required": {"const": true}}}
+    },
+    {
+      "if": {"properties": {"applicability_method": {"enum": ["TEXT_RULE", "LLM_REVIEW"]}}, "required": ["applicability_method"]},
+      "then": {"properties": {"applicability_evidence": {"type": "string", "minLength": 1, "pattern": ".*\\S.*"}}}
+    }
+  ]
+}

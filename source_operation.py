@@ -28,6 +28,12 @@ def _failure(candidate: dict, failure_class: str, error: str) -> dict:
         "supplementary_material_available": False,
         "supplementary_material_links": [],
         "supplementary_material_labels": [],
+        "publisher_type_raw": None,
+        "publisher_type_normalised": None,
+        "publisher_type_source": None,
+        "publisher_type_evidence": None,
+        "publisher_type_confidence": None,
+        "publisher_type_conflict": False,
     }
 
 

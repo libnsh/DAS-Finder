@@ -45,6 +45,25 @@ class AssessmentQueueRecord:
     publication_date: Optional[str] = None
     source_title: Optional[str] = None
     publisher: Optional[str] = None
+
+    # Frozen v1 DAS applicability classification.
+    # These fields are independent of the DAS detection result.
+    work_type: Optional[str] = None
+    publisher_type_raw: Optional[str] = None
+    publisher_type_normalised: Optional[str] = None
+    publisher_type_source: Optional[str] = None
+    publisher_type_evidence: Optional[str] = None
+    publisher_type_confidence: Optional[str] = None
+    publisher_type_conflict: Optional[bool] = None
+    publication_type_raw: Optional[str] = None
+    publication_type_normalised: Optional[str] = None
+    research_subtype: Optional[str] = None
+    das_applicability: Optional[str] = None
+    applicability_reason: Optional[str] = None
+    applicability_evidence: Optional[str] = None
+    applicability_method: Optional[str] = None
+    applicability_confidence: Optional[str] = None
+    classification_review_required: Optional[bool] = None
     is_oa: Optional[bool] = None
     oa_status: Optional[str] = None
     oa_url: Optional[str] = None

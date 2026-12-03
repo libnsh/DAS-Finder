@@ -10,6 +10,62 @@ from openalex_client import get_work, normalize_doi
 from retrieval import all_candidates, authoritative_negative
 from statement_classifier import classify
 from preregistration import detect_preregistration, detect_protocol_registration
+from publication_type import PublicationTypeEvidence, choose_publication_type
+
+
+CLASSIFICATION_SECTION_HEADINGS = (
+    "methods", "methods summary", "materials and methods", "methodology",
+    "experimental", "experimental section", "study design", "data and methods",
+    "data sources", "analysis", "statistical analysis", "analytical methods",
+)
+CLASSIFICATION_SECONDARY_HEADINGS = (
+    "results", "results and discussion", "findings",
+)
+
+def _normalise_heading(value):
+    return " ".join(str(value or "").strip().lower().rstrip(":").split())
+
+def _heading_matches(value, targets):
+    heading = _normalise_heading(value)
+    return any(heading == target or heading.startswith(target + " ") for target in targets)
+
+def build_classification_text_preview(document, limit=12000):
+    """Prioritise methods-like sections; fall back to results then document start."""
+    blocks = [b for b in document.blocks if getattr(b, "text", None)]
+    sections = []
+    current_heading = None
+    current_lines = []
+    preamble = []
+    for block in blocks:
+        text = str(block.text).strip()
+        if not text:
+            continue
+        if getattr(block, "kind", None) == "heading":
+            if current_heading is not None:
+                sections.append((current_heading, current_lines))
+            current_heading = text
+            current_lines = []
+        elif current_heading is None:
+            preamble.append(text)
+        else:
+            current_lines.append(text)
+    if current_heading is not None:
+        sections.append((current_heading, current_lines))
+
+    def render(selected):
+        return "\n\n".join(
+            "# " + heading + ("\n" + "\n".join(lines) if lines else "")
+            for heading, lines in selected
+        )
+
+    primary = [section for section in sections if _heading_matches(section[0], CLASSIFICATION_SECTION_HEADINGS)]
+    secondary = [section for section in sections if _heading_matches(section[0], CLASSIFICATION_SECONDARY_HEADINGS)]
+    chosen = render(primary)
+    if not chosen:
+        chosen = render(secondary)
+    if not chosen:
+        chosen = "\n\n".join(("# " if getattr(b, "kind", None) == "heading" else "") + str(b.text) for b in blocks)
+    return chosen[:limit]
 
 NON_AUTHORITATIVE_AUTHORITIES = {
     "discovery", "repository_copy", "trusted_archive",
@@ -100,7 +156,7 @@ def process_one(raw, key="", force=False, progress=None, email=""):
     try:work=get_work(doi,key)
     except Exception as exc:
         result.processing_status="OPENALEX_ERROR";result.notes=str(exc);return result
-    result.title=work.get("title") or "";result.publication_year=work.get("publication_year");result.openalex_url=work.get("id") or "";result.openalex_id=result.openalex_url.rsplit("/",1)[-1]
+    result.title=work.get("title") or "";result.publication_year=work.get("publication_year");result.work_type=work.get("type") or "";result.openalex_url=work.get("id") or "";result.openalex_id=result.openalex_url.rsplit("/",1)[-1]
     primary_location=work.get("primary_location") or {}
     primary_source=primary_location.get("source") or {}
     result.source_title=primary_source.get("display_name") or ""
@@ -109,7 +165,7 @@ def process_one(raw, key="", force=False, progress=None, email=""):
     result.is_oa=open_access.get("is_oa")
     result.oa_status=open_access.get("oa_status") or ""
     result.oa_url=open_access.get("oa_url") or ""
-    usable=[];logs=[];notes=[];supplement_links=[];supplement_labels=[]
+    usable=[];logs=[];notes=[];supplement_links=[];supplement_labels=[];publisher_type_candidates=[]
     candidates=_prepare_candidates(list(all_candidates(doi,work,email)))
     article_retrieval_started=monotonic()
     for candidate in candidates:
@@ -121,6 +177,14 @@ def process_one(raw, key="", force=False, progress=None, email=""):
         if progress:progress(f"{doi}: {candidate['source']}")
         source_timeout=max(1,min(120,int(remaining_budget)))
         analysis=retrieve_source_bounded(candidate,key,timeout=source_timeout)
+        if analysis.get("publisher_type_raw") and analysis.get("publisher_type_normalised"):
+            publisher_type_candidates.append(PublicationTypeEvidence(
+                raw_type=analysis["publisher_type_raw"],
+                normalised_type=analysis["publisher_type_normalised"],
+                source=analysis.get("publisher_type_source") or "PUBLISHER_HTML",
+                evidence=analysis.get("publisher_type_evidence") or analysis["publisher_type_raw"],
+                confidence=analysis.get("publisher_type_confidence") or "MEDIUM",
+            ))
         # Preserve supplement evidence even if this representation is later rejected as metadata-only.
         if analysis.get('supplementary_material_available'):
             for u in analysis.get('supplementary_material_links') or []:
@@ -142,6 +206,13 @@ def process_one(raw, key="", force=False, progress=None, email=""):
     result.supplementary_material_available=bool(supplement_links or supplement_labels)
     result.supplementary_material_links=json.dumps(supplement_links,ensure_ascii=False) if supplement_links else ""
     result.supplementary_material_labels=json.dumps(supplement_labels,ensure_ascii=False) if supplement_labels else ""
+    best_publisher_type=choose_publication_type(publisher_type_candidates)
+    result.publisher_type_raw=best_publisher_type.raw_type or ""
+    result.publisher_type_normalised=best_publisher_type.normalised_type or ""
+    result.publisher_type_source=best_publisher_type.source or ""
+    result.publisher_type_evidence=best_publisher_type.evidence or ""
+    result.publisher_type_confidence=best_publisher_type.confidence or ""
+    result.publisher_type_conflict=bool(best_publisher_type.conflict)
     if not usable:
         result.processing_status="FULL_TEXT_UNAVAILABLE";result.statement_status="NOT_ASSESSED_RETRIEVAL_FAILED";result.retrieval_failure_class=next((x.get("failure_class") for x in reversed(logs) if x.get("failure_class")),"");save_result(doi,result.row());return result
     rank={"FULL_STATEMENT_FOUND":3,"POSSIBLE_STATEMENT":2,"NO_STATEMENT_FOUND":1}
@@ -149,6 +220,7 @@ def process_one(raw, key="", force=False, progress=None, email=""):
     document=analysis["document"];result.fulltext_available=True;result.fulltext_source=analysis["source"];result.fulltext_format=analysis["format"];result.retrieval_url=analysis["url"];result.text_characters=document.raw_characters
     apply_preregistration_detection(result,document)
     result.extracted_text_preview="\n\n".join(("# " if block.kind=="heading" else "")+block.text for block in document.blocks)[:12000]
+    result.classification_text_preview=build_classification_text_preview(document)
     mapping={"statement_status":"status","statement_found":"found","statement_heading":"heading","statement_text":"text","detection_method":"method","candidate_count":"candidate_count","heading_candidates":"heading_candidates","fallback_candidates":"fallback_candidates","rejected_candidates":"rejected_candidates","rejection_reason":"rejection_reason","contains_data_availability_phrase":"contains_data_availability_phrase"}
     for rk,dk in mapping.items():setattr(result,rk,getattr(detection,dk))
     if detection.status=="NO_STATEMENT_FOUND" and not analysis.get("authoritative_negative"):

@@ -34,6 +34,13 @@ class Result:
     doi: str
     title: str = ""
     publication_year: object = None
+    work_type: str = ""
+    publisher_type_raw: str = ""
+    publisher_type_normalised: str = ""
+    publisher_type_source: str = ""
+    publisher_type_evidence: str = ""
+    publisher_type_confidence: str = ""
+    publisher_type_conflict: bool = False
     source_title: str = ""
     publisher: str = ""
     is_oa: object = None
@@ -102,6 +109,7 @@ class Result:
     supplementary_material_links: str = ""
     supplementary_material_labels: str = ""
     extracted_text_preview: str = ""
+    classification_text_preview: str = ""
     notes: str = ""
 
     def row(self):

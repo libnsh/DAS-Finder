@@ -6,6 +6,7 @@ from preregistration import detect_protocol_registration
 from datetime import datetime, timezone
 from typing import Callable, Optional
 from assessment.models import AssessmentQueueRecord
+from applicability_classifier import classify_publication
 from assessment.status import ASSESSED, ASSESSMENT_FAILED, IN_PROGRESS, RETRIEVED, RETRIEVAL_FAILED, NO_RETRIEVABLE_SOURCE, FULL_STATEMENT_FOUND, POSSIBLE_STATEMENT, NO_STATEMENT_FOUND, DAS_UNDETERMINED
 
 ADAPTER_VERSION = "5.0-alpha"
@@ -42,6 +43,40 @@ def map_das_status(x):
     if p!='COMPLETE':return DAS_UNDETERMINED
     return DAS_UNDETERMINED
 
+def apply_applicability_classification(r, x):
+    """Apply frozen v1 applicability classification from non-DAS evidence only."""
+    work_type = _clean(getattr(x, 'work_type', None)) or r.work_type
+    if work_type:
+        r.work_type = work_type
+
+    preview = _clean(getattr(x, 'classification_text_preview', None)) or _clean(getattr(x, 'extracted_text_preview', None))
+
+    # Failed/no-fulltext retrieval must not erase a classification already
+    # stored on the queue. An unclassified record remains in the all-null state.
+    if not preview:
+        return r
+
+    classification = classify_publication({
+        "publication_type_raw": work_type,
+        "publisher_type_normalised": r.publisher_type_normalised,
+        "title": r.title,
+        "abstract": None,
+        "methods_text": preview,
+    })
+    for name in (
+        "publication_type_raw",
+        "publication_type_normalised",
+        "research_subtype",
+        "das_applicability",
+        "applicability_reason",
+        "applicability_evidence",
+        "applicability_method",
+        "applicability_confidence",
+        "classification_review_required",
+    ):
+        setattr(r, name, classification[name])
+    return r
+
 def apply_engine_result(r,x,detector_version):
     r.pre_llm_das_status=None
     r.pre_llm_das_text=None
@@ -57,6 +92,13 @@ def apply_engine_result(r,x,detector_version):
     engine_publisher=_clean(getattr(x,'publisher',None))
     if engine_source_title:r.source_title=engine_source_title
     if engine_publisher:r.publisher=engine_publisher
+    r.publisher_type_raw=_clean(getattr(x,'publisher_type_raw',None))
+    r.publisher_type_normalised=_clean(getattr(x,'publisher_type_normalised',None))
+    r.publisher_type_source=_clean(getattr(x,'publisher_type_source',None))
+    r.publisher_type_evidence=_clean(getattr(x,'publisher_type_evidence',None))
+    r.publisher_type_confidence=_clean(getattr(x,'publisher_type_confidence',None))
+    publisher_type_conflict=getattr(x,'publisher_type_conflict',None)
+    r.publisher_type_conflict=bool(publisher_type_conflict) if publisher_type_conflict is not None else None
     engine_is_oa=getattr(x,'is_oa',None)
     if engine_is_oa is not None:r.is_oa=bool(engine_is_oa)
     engine_oa_status=_clean(getattr(x,'oa_status',None))
@@ -126,6 +168,8 @@ def apply_engine_result(r,x,detector_version):
             dataset_dois.append(normalized)
     r.das_dataset_dois = " | ".join(dataset_dois) or None
     r.dataset_link_match = compare_dataset_links(r.symplectic_associated_dataset_link or "", extracted_links)
+
+    apply_applicability_classification(r, x)
 
     r.assessment_status=ASSESSED;r.assessed_at=_now();r.detector_version=detector_version;r.notes=_append_note(r.notes,getattr(x,'notes',None));return r
 

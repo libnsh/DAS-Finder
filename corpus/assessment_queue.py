@@ -1,4 +1,4 @@
-"""Assessment queue builder and persistence for DAS Finder v5."""
+﻿"""Assessment queue builder and persistence for DAS Finder v5."""
 from __future__ import annotations
 
 import csv
@@ -108,6 +108,7 @@ def build_queue(corpus_csv: str | Path) -> list[AssessmentQueueRecord]:
             publication_date=_clean_optional(row.get("publication_date")),
             source_title=_clean_optional(row.get("source_title")),
             publisher=_clean_optional(row.get("publisher")),
+            work_type=_clean_optional(row.get("work_type")),
             landing_page_url=_clean_optional(row.get("landing_page_url")),
             pdf_url=_clean_optional(row.get("pdf_url")),
         ))
@@ -181,6 +182,22 @@ def load_queue(queue_csv: str | Path) -> list[AssessmentQueueRecord]:
             "registration_evidence",
             "registration_reason_code",
             "registration_detection_method",
+            "work_type",
+            "publication_type_raw",
+            "publication_type_normalised",
+            "research_subtype",
+            "das_applicability",
+            "applicability_reason",
+            "applicability_evidence",
+            "applicability_method",
+            "applicability_confidence",
+            "classification_review_required",
+            "publisher_type_raw",
+            "publisher_type_normalised",
+            "publisher_type_source",
+            "publisher_type_evidence",
+            "publisher_type_confidence",
+            "publisher_type_conflict",
         })
         missing = (set(QUEUE_FIELDNAMES) - legacy_optional_fields) - set(reader.fieldnames)
         if missing:
@@ -224,6 +241,22 @@ def load_queue(queue_csv: str | Path) -> list[AssessmentQueueRecord]:
                 publication_date=_clean_optional(row["publication_date"]),
                 source_title=_clean_optional(row["source_title"]),
                 publisher=_clean_optional(row["publisher"]),
+                work_type=_clean_optional(row.get("work_type")),
+                publisher_type_raw=_clean_optional(row.get("publisher_type_raw")),
+                publisher_type_normalised=_clean_optional(row.get("publisher_type_normalised")),
+                publisher_type_source=_clean_optional(row.get("publisher_type_source")),
+                publisher_type_evidence=_clean_optional(row.get("publisher_type_evidence")),
+                publisher_type_confidence=_clean_optional(row.get("publisher_type_confidence")),
+                publisher_type_conflict=_parse_optional_bool(row.get("publisher_type_conflict")),
+                publication_type_raw=_clean_optional(row.get("publication_type_raw")),
+                publication_type_normalised=_clean_optional(row.get("publication_type_normalised")),
+                research_subtype=_clean_optional(row.get("research_subtype")),
+                das_applicability=_clean_optional(row.get("das_applicability")),
+                applicability_reason=_clean_optional(row.get("applicability_reason")),
+                applicability_evidence=_clean_optional(row.get("applicability_evidence")),
+                applicability_method=_clean_optional(row.get("applicability_method")),
+                applicability_confidence=_clean_optional(row.get("applicability_confidence")),
+                classification_review_required=_parse_optional_bool(row.get("classification_review_required")),
                 is_oa=_parse_optional_bool(row.get("is_oa")),
                 oa_status=_clean_optional(row.get("oa_status")),
                 oa_url=_clean_optional(row.get("oa_url")),
@@ -415,3 +448,4 @@ def build_bespoke_assessment_queue(
     if len(reloaded) != len(queue):
         raise ValueError("Saved bespoke queue failed row-count validation.")
     return reloaded
+
