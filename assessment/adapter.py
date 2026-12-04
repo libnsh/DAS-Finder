@@ -6,7 +6,6 @@ from preregistration import detect_protocol_registration
 from datetime import datetime, timezone
 from typing import Callable, Optional
 from assessment.models import AssessmentQueueRecord
-from applicability_classifier import classify_publication
 from assessment.status import ASSESSED, ASSESSMENT_FAILED, IN_PROGRESS, RETRIEVED, RETRIEVAL_FAILED, NO_RETRIEVABLE_SOURCE, FULL_STATEMENT_FOUND, POSSIBLE_STATEMENT, NO_STATEMENT_FOUND, DAS_UNDETERMINED
 
 ADAPTER_VERSION = "5.0-alpha"
@@ -43,39 +42,39 @@ def map_das_status(x):
     if p!='COMPLETE':return DAS_UNDETERMINED
     return DAS_UNDETERMINED
 
-def apply_applicability_classification(r, x):
-    """Apply frozen v1 applicability classification from non-DAS evidence only."""
-    work_type = _clean(getattr(x, 'work_type', None)) or r.work_type
-    if work_type:
-        r.work_type = work_type
+MIN_CLASSIFICATION_PREVIEW_CHARS = 150
+MIN_GENERIC_PREVIEW_CHARS = 500
+EVIDENCE_TIER_PRIORITY = {"A":60,"B":50,"C":40,"D":30,"E":20,"F":10}
 
-    preview = _clean(getattr(x, 'classification_text_preview', None)) or _clean(getattr(x, 'extracted_text_preview', None))
+def _text_length(value): return len(_clean(value) or "")
 
-    # Failed/no-fulltext retrieval must not erase a classification already
-    # stored on the queue. An unclassified record remains in the all-null state.
-    if not preview:
-        return r
+def _applicability_source(x):
+    source=(_clean(getattr(x,'fulltext_source',None)) or '').lower();fmt=(_clean(getattr(x,'fulltext_format',None)) or '').lower();url=(_clean(getattr(x,'retrieval_url',None)) or '').lower()
+    repo=any(m in source or m in url for m in ('repository','whiterose','eprints','institutional'))
+    if fmt in {'jats_xml','tei_xml'}: return 'JATS'
+    if fmt=='elsevier_xml' or 'article_api' in source: return 'PUBLISHER_API'
+    if fmt=='xml': return 'REPOSITORY_HTML' if repo else 'PUBLISHER_XML'
+    if fmt=='html': return 'REPOSITORY_HTML' if repo else 'PUBLISHER_HTML'
+    if fmt=='pdf': return 'REPOSITORY_PDF' if repo else 'PDF'
+    return 'METADATA'
 
-    classification = classify_publication({
-        "publication_type_raw": work_type,
-        "publisher_type_normalised": r.publisher_type_normalised,
-        "title": r.title,
-        "abstract": None,
-        "methods_text": preview,
-    })
-    for name in (
-        "publication_type_raw",
-        "publication_type_normalised",
-        "research_subtype",
-        "das_applicability",
-        "applicability_reason",
-        "applicability_evidence",
-        "applicability_method",
-        "applicability_confidence",
-        "classification_review_required",
-    ):
-        setattr(r, name, classification[name])
-    return r
+def _select_applicability_evidence(r,x):
+    cp=_clean(getattr(x,'classification_text_preview',None));gp=_clean(getattr(x,'extracted_text_preview',None));pt=_clean(getattr(x,'publisher_type_normalised',None)) or _clean(getattr(r,'publisher_type_normalised',None));src=_applicability_source(x)
+    if _text_length(cp)>=MIN_CLASSIFICATION_PREVIEW_CHARS and pt:return cp,src,'A'
+    if _text_length(cp)>=MIN_CLASSIFICATION_PREVIEW_CHARS:return cp,src,'B'
+    if _text_length(gp)>=MIN_GENERIC_PREVIEW_CHARS:return gp,src,'C'
+    if pt:return None,'METADATA','D'
+    if _clean(getattr(r,'title',None)) or _clean(getattr(r,'work_type',None)):return None,'METADATA','E'
+    return None,None,'F'
+
+def _should_replace_applicability_evidence(r,new_tier):
+    old=_clean(getattr(r,'applicability_evidence_tier',None))
+    return old is None or EVIDENCE_TIER_PRIORITY.get(new_tier,0)>EVIDENCE_TIER_PRIORITY.get(old,0)
+
+def apply_pass1_applicability_evidence(r,x):
+    text,source,tier=_select_applicability_evidence(r,x)
+    if not _should_replace_applicability_evidence(r,tier):return r
+    r.applicability_text=text;r.applicability_evidence_source=source;r.applicability_evidence_tier=tier;return r
 
 def apply_engine_result(r,x,detector_version):
     r.pre_llm_das_status=None
@@ -90,8 +89,10 @@ def apply_engine_result(r,x,detector_version):
     r.final_decision_method="deterministic"
     engine_source_title=_clean(getattr(x,'source_title',None))
     engine_publisher=_clean(getattr(x,'publisher',None))
+    engine_work_type=_clean(getattr(x,'work_type',None))
     if engine_source_title:r.source_title=engine_source_title
     if engine_publisher:r.publisher=engine_publisher
+    if engine_work_type:r.work_type=engine_work_type
     r.publisher_type_raw=_clean(getattr(x,'publisher_type_raw',None))
     r.publisher_type_normalised=_clean(getattr(x,'publisher_type_normalised',None))
     r.publisher_type_source=_clean(getattr(x,'publisher_type_source',None))
@@ -99,6 +100,7 @@ def apply_engine_result(r,x,detector_version):
     r.publisher_type_confidence=_clean(getattr(x,'publisher_type_confidence',None))
     publisher_type_conflict=getattr(x,'publisher_type_conflict',None)
     r.publisher_type_conflict=bool(publisher_type_conflict) if publisher_type_conflict is not None else None
+    apply_pass1_applicability_evidence(r,x)
     engine_is_oa=getattr(x,'is_oa',None)
     if engine_is_oa is not None:r.is_oa=bool(engine_is_oa)
     engine_oa_status=_clean(getattr(x,'oa_status',None))
@@ -169,7 +171,6 @@ def apply_engine_result(r,x,detector_version):
     r.das_dataset_dois = " | ".join(dataset_dois) or None
     r.dataset_link_match = compare_dataset_links(r.symplectic_associated_dataset_link or "", extracted_links)
 
-    apply_applicability_classification(r, x)
 
     r.assessment_status=ASSESSED;r.assessed_at=_now();r.detector_version=detector_version;r.notes=_append_note(r.notes,getattr(x,'notes',None));return r
 

@@ -4,6 +4,17 @@ from typing import Optional
 
 from assessment.status import NOT_ASSESSED, NOT_ATTEMPTED, DAS_NOT_ASSESSED
 
+APPLICABILITY_NOT_ASSESSED = "NOT_ASSESSED"
+APPLICABILITY_EVIDENCE_INSUFFICIENT = "EVIDENCE_INSUFFICIENT"
+APPLICABILITY_ASSESSED = "ASSESSED"
+APPLICABILITY_REVIEW_REQUIRED = "REVIEW_REQUIRED"
+APPLICABILITY_FINAL = "FINAL"
+APPLICABILITY_STATUSES = {APPLICABILITY_NOT_ASSESSED, APPLICABILITY_EVIDENCE_INSUFFICIENT, APPLICABILITY_ASSESSED, APPLICABILITY_REVIEW_REQUIRED, APPLICABILITY_FINAL}
+APPLICABILITY_EVIDENCE_TIERS = {"A", "B", "C", "D", "E", "F"}
+APPLICABILITY_EVIDENCE_SOURCES = {"JATS", "PUBLISHER_HTML", "PUBLISHER_XML", "PUBLISHER_API", "REPOSITORY_HTML", "REPOSITORY_PDF", "PDF", "ABSTRACT", "METADATA"}
+APPLICABILITY_SCHEMA_VERSION = "1"
+APPLICABILITY_CLASSIFIER_VERSION = "1.0"
+APPLICABILITY_REVIEW_METHODS = {"MANUAL", "LLM_REVIEW"}
 
 @dataclass
 class AssessmentQueueRecord:
@@ -64,6 +75,24 @@ class AssessmentQueueRecord:
     applicability_method: Optional[str] = None
     applicability_confidence: Optional[str] = None
     classification_review_required: Optional[bool] = None
+    applicability_text: Optional[str] = None
+    applicability_evidence_source: Optional[str] = None
+    applicability_evidence_tier: Optional[str] = None
+    applicability_status: str = APPLICABILITY_NOT_ASSESSED
+    applicability_schema_version: Optional[str] = None
+    applicability_classifier_version: Optional[str] = None
+    applicability_assessed_at: Optional[str] = None
+    # Pass 3: write-once snapshot of the automated Pass 2 decision.
+    pre_review_research_subtype: Optional[str] = None
+    pre_review_das_applicability: Optional[str] = None
+    pre_review_applicability_reason: Optional[str] = None
+    pre_review_applicability_evidence: Optional[str] = None
+    pre_review_applicability_method: Optional[str] = None
+    pre_review_applicability_confidence: Optional[str] = None
+    # Pass 3 review audit.
+    applicability_review_method: Optional[str] = None
+    applicability_review_reason: Optional[str] = None
+    applicability_reviewed_at: Optional[str] = None
     is_oa: Optional[bool] = None
     oa_status: Optional[str] = None
     oa_url: Optional[str] = None

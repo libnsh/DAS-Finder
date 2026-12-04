@@ -7,7 +7,11 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Iterable, Sequence
 
-from assessment.models import AssessmentQueueRecord
+from assessment.models import (
+    APPLICABILITY_ASSESSED, APPLICABILITY_EVIDENCE_SOURCES, APPLICABILITY_EVIDENCE_TIERS,
+    APPLICABILITY_NOT_ASSESSED, APPLICABILITY_REVIEW_REQUIRED, APPLICABILITY_STATUSES,
+    AssessmentQueueRecord,
+)
 
 QUEUE_FIELDNAMES = [field.name for field in fields(AssessmentQueueRecord)]
 
@@ -48,6 +52,26 @@ def _parse_optional_bool(value):
     if lowered == "false":
         return False
     raise ValueError(f"Invalid boolean value in assessment queue: {value!r}")
+
+
+def _legacy_applicability_status(row: dict) -> str:
+    explicit = _clean_optional(row.get("applicability_status"))
+    if explicit is not None:
+        return explicit
+    applicability = _clean_optional(row.get("das_applicability"))
+    review_required = _parse_optional_bool(row.get("classification_review_required"))
+    if applicability is None:
+        return APPLICABILITY_NOT_ASSESSED
+    return APPLICABILITY_REVIEW_REQUIRED if review_required is True else APPLICABILITY_ASSESSED
+
+
+def _validate_applicability_workflow_fields(record: AssessmentQueueRecord) -> None:
+    if record.applicability_status not in APPLICABILITY_STATUSES:
+        raise ValueError(f"Invalid applicability_status in assessment queue: {record.applicability_status!r}")
+    if record.applicability_evidence_tier is not None and record.applicability_evidence_tier not in APPLICABILITY_EVIDENCE_TIERS:
+        raise ValueError(f"Invalid applicability_evidence_tier in assessment queue: {record.applicability_evidence_tier!r}")
+    if record.applicability_evidence_source is not None and record.applicability_evidence_source not in APPLICABILITY_EVIDENCE_SOURCES:
+        raise ValueError(f"Invalid applicability_evidence_source in assessment queue: {record.applicability_evidence_source!r}")
 
 
 def _require_openalex_id(row: dict, row_number: int) -> str:
@@ -198,13 +222,29 @@ def load_queue(queue_csv: str | Path) -> list[AssessmentQueueRecord]:
             "publisher_type_evidence",
             "publisher_type_confidence",
             "publisher_type_conflict",
+            "applicability_text",
+            "applicability_evidence_source",
+            "applicability_evidence_tier",
+            "applicability_status",
+            "applicability_schema_version",
+            "applicability_classifier_version",
+            "applicability_assessed_at",
+            "pre_review_research_subtype",
+            "pre_review_das_applicability",
+            "pre_review_applicability_reason",
+            "pre_review_applicability_evidence",
+            "pre_review_applicability_method",
+            "pre_review_applicability_confidence",
+            "applicability_review_method",
+            "applicability_review_reason",
+            "applicability_reviewed_at",
         })
         missing = (set(QUEUE_FIELDNAMES) - legacy_optional_fields) - set(reader.fieldnames)
         if missing:
             raise ValueError("Assessment queue is missing fields: " + ", ".join(sorted(missing)))
 
         for row in reader:
-            records.append(AssessmentQueueRecord(
+            record = AssessmentQueueRecord(
                 corpus_id=row["corpus_id"],
                 openalex_id=row["openalex_id"],
                 source_population=_clean_optional(row.get("source_population")),
@@ -257,6 +297,22 @@ def load_queue(queue_csv: str | Path) -> list[AssessmentQueueRecord]:
                 applicability_method=_clean_optional(row.get("applicability_method")),
                 applicability_confidence=_clean_optional(row.get("applicability_confidence")),
                 classification_review_required=_parse_optional_bool(row.get("classification_review_required")),
+                applicability_text=_clean_optional(row.get("applicability_text")),
+                applicability_evidence_source=_clean_optional(row.get("applicability_evidence_source")),
+                applicability_evidence_tier=_clean_optional(row.get("applicability_evidence_tier")),
+                applicability_status=_legacy_applicability_status(row),
+                applicability_schema_version=_clean_optional(row.get("applicability_schema_version")),
+                applicability_classifier_version=_clean_optional(row.get("applicability_classifier_version")),
+                applicability_assessed_at=_clean_optional(row.get("applicability_assessed_at")),
+                pre_review_research_subtype=_clean_optional(row.get("pre_review_research_subtype")),
+                pre_review_das_applicability=_clean_optional(row.get("pre_review_das_applicability")),
+                pre_review_applicability_reason=_clean_optional(row.get("pre_review_applicability_reason")),
+                pre_review_applicability_evidence=_clean_optional(row.get("pre_review_applicability_evidence")),
+                pre_review_applicability_method=_clean_optional(row.get("pre_review_applicability_method")),
+                pre_review_applicability_confidence=_clean_optional(row.get("pre_review_applicability_confidence")),
+                applicability_review_method=_clean_optional(row.get("applicability_review_method")),
+                applicability_review_reason=_clean_optional(row.get("applicability_review_reason")),
+                applicability_reviewed_at=_clean_optional(row.get("applicability_reviewed_at")),
                 is_oa=_parse_optional_bool(row.get("is_oa")),
                 oa_status=_clean_optional(row.get("oa_status")),
                 oa_url=_clean_optional(row.get("oa_url")),
@@ -292,7 +348,9 @@ def load_queue(queue_csv: str | Path) -> list[AssessmentQueueRecord]:
                 assessed_at=_clean_optional(row["assessed_at"]),
                 detector_version=_clean_optional(row["detector_version"]),
                 notes=_clean_optional(row["notes"]),
-            ))
+            )
+            _validate_applicability_workflow_fields(record)
+            records.append(record)
     return records
 
 

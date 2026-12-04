@@ -102,6 +102,14 @@ EVIDENCE_SYNTHESIS_NEGATION = re.compile(
 EVIDENCE_SYNTHESIS_REVIEW_TERMS = re.compile(
     r"\b(?:systematic review|scoping review|meta[- ]analysis)\b", re.I
 )
+EVIDENCE_SYNTHESIS_OWNERSHIP = re.compile(
+    r"(?:\b(?:we|our)\b.{0,50}\b(?:conducted|performed|undertook|carried out|completed|systematic review|scoping review|meta[- ]analysis)\b|"
+    r"\bthis\b.{0,30}\b(?:systematic review|scoping review|meta[- ]analysis|review)\b|"
+    r"\b(?:systematic review|scoping review|meta[- ]analysis)\b.{0,40}\b(?:was|were) (?:conducted|performed|undertaken|carried out)\b)", re.I
+)
+EVIDENCE_SYNTHESIS_CONTEXTUAL_REFERENCE = re.compile(
+    r"\b(?:identified by|informed by|based on|derived from|according to|previous|prior|earlier|existing)\b", re.I
+)
 EVIDENCE_SYNTHESIS_STRONG_TERMS = [
     re.compile(r"\bprisma\b", re.I),
     re.compile(r"\b(?:data|study) extraction\b", re.I),
@@ -165,9 +173,15 @@ def _matches(text: str, subtype: str) -> list[str]:
             if (
                 subtype == "EVIDENCE_SYNTHESIS"
                 and EVIDENCE_SYNTHESIS_REVIEW_TERMS.fullmatch(match.group(0))
-                and _is_negated_review_match(text, start)
             ):
-                continue
+                before = text[max(0, start - 120):start]
+                around = text[max(0, start - 80):min(len(text), end + 100)]
+                if _is_negated_review_match(text, start):
+                    continue
+                if EVIDENCE_SYNTHESIS_CONTEXTUAL_REFERENCE.search(before[-80:]):
+                    continue
+                if not EVIDENCE_SYNTHESIS_OWNERSHIP.search(around):
+                    continue
             lo, hi = max(0, start - 90), min(len(text), end + 160)
             snippet = text[lo:hi].strip(" .;:\n")
             if snippet and snippet not in evidence:
